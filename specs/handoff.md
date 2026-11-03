@@ -57,8 +57,11 @@ its own and is refused rather than guessed at. The mapping copies the input as i
 interprets nothing.
 
 <!-- scenarios: generated -->
-- "A call with a blocked naming another TASK and a reason maps to a MANIFEST whose blocked is exactly {task, reason}" → tests/handoff/extension.test.ts
+- "A call whose blocked is an empty list is refused, naming why, and writes nothing" → tests/handoff/extension.test.ts
+- "A call with a blocked list maps to a MANIFEST whose blocked is exactly that list, entry for entry" → tests/handoff/extension.test.ts
 - "A call with no blocked maps to a MANIFEST carrying no blocked field at all" → tests/handoff/extension.test.ts
+- "An empty blocked list is refused before the queue is consulted, even for a name already in the queue" → tests/handoff/extension.test.ts
+- "The enqueue_task tool declares blocked as an optional list of entries, each a task and a reason" → tests/handoff/extension.test.ts
 <!-- /scenarios -->
 
 ### Requirement: enqueue_task answers enqueue()'s own result faithfully, without throwing
@@ -160,4 +163,5 @@ merge commit on `main`.
 - "A TASK stays reported as queued even when the pass that followed it could not run" → tests/handoff/extension.test.ts
 - "A refusal to enqueue never triggers a scheduling pass" → tests/handoff/extension.test.ts
 - "A successful enqueue immediately triggers a scheduling pass" → tests/handoff/extension.test.ts
+- "An enqueue refused for an empty blocked list never triggers a scheduling pass" → tests/handoff/extension.test.ts
 <!-- /scenarios -->

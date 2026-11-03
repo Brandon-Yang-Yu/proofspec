@@ -35,7 +35,7 @@ it('reads a TASK carrying no blocked from its merge-base with the BASE_BRANCH', 
 it('reads a TASK whose blocked names a merged TASK from the BASE_BRANCH', () => {
   const target = record('a', { state: 'merged' })
   const dependent = record('b', {
-    manifest: { intentRef: 'docs/y.md', branch: 'work/b', blocked: { task: 'a', reason: "needs a's parser" } },
+    manifest: { intentRef: 'docs/y.md', branch: 'work/b', blocked: [{ task: 'a', reason: "needs a's parser" }] },
   })
 
   const bases = basesFor([target, dependent], 'trunk')
@@ -48,29 +48,50 @@ it('reads a TASK whose blocked names a merged TASK from the BASE_BRANCH', () => 
 })
 
 // Requirement: The graph reads each in-flight TASK from the BASE_BRANCH
-// Scenario: A TASK whose `blocked` names a TASK not present in the queue at all carries a
-//           named problem naming that TASK
-// GIVEN a TASK whose `blocked` names a TASK the queue holds no record of
+// Scenario: A TASK whose `blocked` names TASKs the queue does not hold carries one named
+//           problem for each
+// GIVEN a TASK whose `blocked` lists one TASK the queue holds and two names the queue holds
+//       no record of
 // WHEN the graph decides what to measure it against, and is computed
 // THEN it is measured from its merge-base with the BASE_BRANCH like any other, and carries
-//      a named problem naming the TASK the queue does not hold
-it('carries a named problem naming the TASK when blocked names a TASK not present in the queue at all', () => {
+//      exactly two named problems, one naming each name the queue does not hold, and none
+//      naming the TASK the queue holds
+it('carries one named problem for each name in blocked the queue does not hold', () => {
+  const keeper = record('keeper')
   const dependent = record('b', {
-    manifest: { intentRef: 'docs/y.md', branch: 'work/b', blocked: { task: 'ghost', reason: 'needs it' } },
+    manifest: {
+      intentRef: 'docs/y.md',
+      branch: 'work/b',
+      blocked: [
+        { task: 'keeper', reason: "needs keeper's parser" },
+        { task: 'ghost-one', reason: 'needs it' },
+        { task: 'ghost-two', reason: 'needs it too' },
+      ],
+    },
   })
 
-  const bases = basesFor([dependent], 'trunk')
-  expect(bases).toEqual([
-    { task: 'b', manifest: dependent.manifest, against: 'trunk' },
-  ])
+  const bases = basesFor([keeper, dependent], 'trunk')
+  expect(bases.find(one => one.task === 'b')).toEqual({
+    task: 'b',
+    manifest: dependent.manifest,
+    against: 'trunk',
+  })
 
   const graph = computeGraph({
-    changes: [{ task: 'b', editedCapabilities: [], changedTerms: [], blockedBy: dependent.manifest.blocked }],
+    changes: [
+      { task: 'keeper', editedCapabilities: [], changedTerms: [], blockedBy: [] },
+      { task: 'b', editedCapabilities: [], changedTerms: [], blockedBy: dependent.manifest.blocked ?? [] },
+    ],
     failures: [],
     vocabulary: { terms: [], capabilities: [] },
-    queue: ['b'],
+    queue: ['keeper', 'b'],
   })
-  expect(graph.tasks.find(one => one.task === 'b')?.problem).toContain('ghost')
+  const problems = graph.tasks.find(one => one.task === 'b')?.problems ?? []
+  expect(problems).toHaveLength(2)
+  expect(problems.filter(problem => problem.includes('ghost-one'))).toHaveLength(1)
+  expect(problems.filter(problem => problem.includes('ghost-two'))).toHaveLength(1)
+  expect(problems.some(problem => problem.includes('keeper'))).toBe(false)
+  expect(problems.some(problem => problem.includes('ghost-one') && problem.includes('ghost-two'))).toBe(false)
 })
 
 // Requirement: The graph reads each in-flight TASK from the BASE_BRANCH

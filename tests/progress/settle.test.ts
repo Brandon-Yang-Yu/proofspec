@@ -1,7 +1,7 @@
 // Capability: progress
 
 import { execFile, spawn } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -314,6 +314,7 @@ it('settles the TASK named by the environment, never the session\'s own working 
   // The whole unrelated root, not one path inside it: the claim is that nothing at all was
   // written there, and checking a single file would not hold the tool to that.
   await expect(stat(join(unrelated.root, '.proofspec'))).rejects.toThrow()
+  expect(await readdir(unrelated.root)).toEqual([])
 })
 
 // Requirement: settle_task settles a TASK only after re-verifying its landing from git
@@ -473,7 +474,7 @@ it("fires a real scheduling pass of its own build in a repo shaped like a consum
     })
     await enterTask(repo, 'real-fire-second', {
       edit: 'second.txt',
-      blocked: { task: 'real-fire-first', reason: 'waits behind real-fire-first' },
+      blocked: [{ task: 'real-fire-first', reason: 'waits behind real-fire-first' }],
     })
     // Two bystander TASKs sharing one spec file hand the pass a relationship to judge, and
     // the fixture's own judge — a script the settings file names — records the process

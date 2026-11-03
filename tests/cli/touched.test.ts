@@ -246,11 +246,13 @@ it('compares against the revision given instead of the branch point', async () =
 //      CLAIM and PROOF alike
 it('counts a test file that git has never seen', async () => {
   const repo = await makeGitRepo(inSync())
-  await repo.write('tests/extra.test.ts', testFile(['A third behavior']))
+  // More than one scenario, so a count of one cannot pass for "every scenario it proves".
+  const untracked = ['A third behavior', 'A fourth behavior', 'A fifth behavior']
+  await repo.write('tests/extra.test.ts', testFile(untracked))
 
   const summary = summaryOf(await touched({ cwd: repo.root }))
 
-  expect(summary.requirements.map(one => one.scenarios)).toEqual([1])
+  expect(summary.requirements.map(one => one.scenarios)).toEqual([untracked.length])
 })
 
 // Requirement: A command says which scenarios a change touched

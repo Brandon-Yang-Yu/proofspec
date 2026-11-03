@@ -22,9 +22,9 @@ export type TaskBasis = {
  * state has reached merged is not read at all: it has nothing left to place on a graph of
  * what is still in flight.
  *
- * A `blocked` naming a TASK the queue does not hold changes none of that: the TASK's own
- * branch is real and readable, so it is measured like any other, and the dangling name
- * surfaces as that TASK's problem when the graph is drawn.
+ * A `blocked` naming TASKs the queue does not hold changes none of that: the TASK's own
+ * branch is real and readable, so it is measured like any other, and each dangling name
+ * surfaces as a problem of that TASK's own when the graph is drawn.
  *
  * `baseBranch` is the name the project's settings file gives the BASE_BRANCH, read by the
  * caller where the settings live.

@@ -422,6 +422,8 @@ The default form follows the reader, and a person at a terminal watching several
 is this command's reader. The JSON form carries the same content.
 
 <!-- scenarios: generated -->
+- "A text row names each TASK it still waits for, and none that has merged or that the queue holds no record of" → tests/cli/docket.test.ts
+- "A text row whose every blocker has merged or is unrecorded names no blocker" → tests/cli/docket.test.ts
 - "The docket command answers as JSON on request, carrying the same content" → tests/cli/docket.test.ts
 - "The docket command answers as text for a person by default" → tests/cli/docket.test.ts
 - "The docket command exits its ok code whatever it finds" → tests/cli/docket.test.ts

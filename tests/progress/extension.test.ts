@@ -506,10 +506,10 @@ it('accepts blocked-on-question as a reportable state', async () => {
 // GIVEN a real queue entry, and no PROOFSPEC_QUEUE_ROOT set in the environment
 // WHEN the registered tool's execute runs
 // THEN it refuses, naming PROOFSPEC_QUEUE_ROOT, and the entry's state is left unchanged
-// `resolveReportEnv` alone has no filesystem access, so proving "nothing is written" needs the
-// real boundary (`executeReportTaskState`) against a real queue entry — a pure resolver test
-// could only ever prove the refusal's wording, never the write it claims never happens.
 it('refuses to report when PROOFSPEC_QUEUE_ROOT is not set, writing nothing', async () => {
+  // `resolveReportEnv` alone has no filesystem access, so proving "nothing is written" needs the
+  // real boundary (`executeReportTaskState`) against a real queue entry — a pure resolver test
+  // could only ever prove the refusal's wording, never the write it claims never happens.
   const repo = await makeRepo({})
   await writeTask(repo.root, 'a', { manifest: '{}', state: 'queued' })
   delete process.env.PROOFSPEC_QUEUE_ROOT
@@ -545,12 +545,12 @@ it('refuses to report when PROOFSPEC_TASK is not set, writing nothing', async ()
 // GIVEN a queue entry under a queueRoot
 // WHEN building is reported
 // THEN that entry's state file reads building
-// The "never under ExtensionContext.cwd" half of this claim belongs to the registered tool's
-// execute wiring, not this pure function — runReportTaskState takes queueRoot as an explicit
-// parameter and has no cwd to fall back to at all; that boundary is proven by "reports into
-// PROOFSPEC_QUEUE_ROOT even when ExtensionContext.cwd names a different directory" above,
-// where a constructed ExtensionContext genuinely could be, but isn't, used.
 it('writes a reported state to the queue entry at the given queueRoot', async () => {
+  // The "never under ExtensionContext.cwd" half of this claim belongs to the registered tool's
+  // execute wiring, not this pure function — runReportTaskState takes queueRoot as an explicit
+  // parameter and has no cwd to fall back to at all; that boundary is proven by "reports into
+  // PROOFSPEC_QUEUE_ROOT even when ExtensionContext.cwd names a different directory" above,
+  // where a constructed ExtensionContext genuinely could be, but isn't, used.
   const repo = await makeRepo({})
   await writeTask(repo.root, 'a', { manifest: '{}', state: 'queued' })
 

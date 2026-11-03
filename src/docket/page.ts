@@ -1,3 +1,4 @@
+import type { BlockedBy } from '../inflight/index.ts'
 import type { ArchiveRecord, Docket, DocketRow, OutstandingRuling, PhaseAccountEntry } from './view.ts'
 
 /**
@@ -8,9 +9,9 @@ import type { ArchiveRecord, Docket, DocketRow, OutstandingRuling, PhaseAccountE
  * The page is written with its answer already in it: the rows, the problems, the rulings,
  * and the completed records ship as content a browser shows before any script runs — the
  * page is the view asked again, not an empty shell around a script. Every queue entry
- * renders its own flat row: a TASK whose MANIFEST records a `blocked` names on its row the
- * TASK that blocks it — the mark reading as a waiting state while the hold stands, a muted
- * recorded fact once it does not — rows stand with TASKs that are not held before TASKs that
+ * renders its own flat row: a held TASK names on its row each TASK it still waits for — the
+ * mark reading as a waiting state — while a row the hold no longer stands on, or never stood
+ * on, names no blocker at all; rows stand with TASKs that are not held before TASKs that
  * are held (name order within each group, the held group behind its own `Held` subheading
  * row so the partition is visible), and a merged entry still on the queue keeps its own
  * muted row until a pass prunes it, its name beside a small `landed` badge so the muted row
@@ -162,14 +163,23 @@ ${pageScript()}
 // page test holds them to that, so a change on one side that misses the other fails the
 // build rather than shipping two pages.
 
-/** Whether a row is held: its `blocked` names a TASK still on the queue whose state word is
- *  not `merged`. A merged blocker has landed, and a name no row answers waits on nothing the
- *  page can see — a TASK the queue holds only as a problem answers no row at all. */
+/** The entries of a row's `blocked` it still waits for, in the list's order: each naming a
+ *  TASK that answers a row whose state word is not `merged`. A merged blocker has landed, and
+ *  a name no row answers waits on nothing the page can see — a TASK the queue holds only as a
+ *  problem answers no row at all. A name listed twice stays listed twice: the page records
+ *  the field, it does not tidy it. Exported because the CLI's text docket names blockers by
+ *  this same rule. */
+export function waitingOn(row: DocketRow, rows: readonly DocketRow[]): readonly BlockedBy[] {
+  if (row.blocked === undefined) return []
+  return row.blocked.filter(entry => {
+    const blocker = rows.find(other => other.task === entry.task)
+    return blocker !== undefined && blocker.state !== 'merged'
+  })
+}
+
+/** Whether a row is held: any TASK its `blocked` names is one it still waits for. */
 function isHeld(row: DocketRow, rows: readonly DocketRow[]): boolean {
-  const named = row.blocked?.task
-  if (named === undefined) return false
-  const blocker = rows.find(other => other.task === named)
-  return blocker !== undefined && blocker.state !== 'merged'
+  return waitingOn(row, rows).length > 0
 }
 
 /** The queue's rows as the page writes them: TASKs that are not held before TASKs that are
@@ -213,20 +223,17 @@ function serverMoment(iso: string): string {
 }
 
 /** The branch cell: the branch when it differs from the TASK's name, and — only when the
- *  MANIFEST records a blocker — a `blocked by` naming it. One spelling for every case:
- *  the cell records the field, never decides it, so a dangling name and a merged blocker
- *  still name the TASK they name; the separator space appears only when something follows
- *  the branch. The mark's look follows the same hold the sort already computes: a held
- *  row's mark reads as a waiting state (`waiting`), a released row's keeps the muted
- *  spelling of a recorded fact. */
+ *  row is held — one waiting mark, `blocked by`, naming every TASK it still waits for in the
+ *  MANIFEST's order. A row that is not held names no blocker: a merged blocker has landed and
+ *  a dangling name waits on nothing, so a mark for either would read as a wait that is not
+ *  there. The separator space appears only when something follows the branch. */
 function serverBranchCellHtml(row: DocketRow, rows: readonly DocketRow[]): string {
-  if (row.blocked === undefined) {
+  const waiting = waitingOn(row, rows)
+  if (waiting.length === 0) {
     return `<td>${row.branch === row.task ? '' : serverEscapeHtml(row.branch)}</td>`
   }
   const branch = row.branch === row.task ? '' : `${serverEscapeHtml(row.branch)} `
-  const mark = isHeld(row, rows)
-    ? `<span class="waiting">blocked by ${serverEscapeHtml(row.blocked.task)}</span>`
-    : `<span class="muted">blocked by ${serverEscapeHtml(row.blocked.task)}</span>`
+  const mark = `<span class="waiting">blocked by ${waiting.map(entry => serverEscapeHtml(entry.task)).join(', ')}</span>`
   return `<td>${branch}${mark}</td>`
 }
 
@@ -295,10 +302,12 @@ function serverProblemHtml(problem: { readonly task: string; readonly reason: st
   return `<li>${serverEscapeHtml(problem.task)}: ${serverEscapeHtml(problem.reason)}</li>`
 }
 
+/** A completed row names every blocker its record carries, muted, in the MANIFEST's order:
+ *  the work has landed, so the mark is a recorded fact, never a wait. */
 function serverArchiveRowHtml(record: ArchiveRecord): string {
   const blockedBy = record.blocked === undefined
     ? ''
-    : ` <span class="muted">blocked by ${serverEscapeHtml(record.blocked.task)}</span>`
+    : ` <span class="muted">blocked by ${record.blocked.map(entry => serverEscapeHtml(entry.task)).join(', ')}</span>`
   return '<tr>'
     + `<td>${serverEscapeHtml(record.task)}</td>`
     + `<td>${serverEscapeHtml(record.branch)}${blockedBy}</td>`
@@ -364,20 +373,29 @@ function pageScript(): string {
     return escapeHtml(iso.replace(/[.][0-9]{3}Z$/, 'Z'))
   }
 
-  // Whether a row is held — the same rule the shipped half's isHeld keeps, stopping at the
-  // first row the name answers just as the shipped half's own find does, so the two
-  // renderers stay byte for byte.
-  function isHeld(row, rows) {
-    var named = row.blocked === undefined ? undefined : row.blocked.task
-    if (named === undefined) return false
-    var blocker = null
-    for (var i = 0; i < rows.length; i++) {
-      if (rows[i].task === named) {
-        blocker = rows[i]
-        break
+  // The entries a row still waits for — the same rule the shipped half's waitingOn keeps,
+  // in list order and stopping at the first row each name answers just as the shipped
+  // half's own find does, so the two renderers stay byte for byte.
+  function waitingOn(row, rows) {
+    if (row.blocked === undefined) return []
+    var waiting = []
+    for (var e = 0; e < row.blocked.length; e++) {
+      var named = row.blocked[e].task
+      var blocker = null
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].task === named) {
+          blocker = rows[i]
+          break
+        }
       }
+      if (blocker !== null && blocker.state !== 'merged') waiting.push(row.blocked[e])
     }
-    return blocker !== null && blocker.state !== 'merged'
+    return waiting
+  }
+
+  // Whether a row is held — the shipped half's isHeld, on the same waitingOn.
+  function isHeld(row, rows) {
+    return waitingOn(row, rows).length > 0
   }
 
   // The queue's rows as the page writes them — the same partition and the same Held
@@ -392,16 +410,16 @@ function pageScript(): string {
       + held.map(function (row) { return rowHtml(row, rows) }).join('')
   }
 
-  // The branch cell — the same spelling the shipped half's serverBranchCellHtml writes,
-  // waiting mark and muted mark alike, so the two renderers stay byte for byte.
+  // The branch cell — the same spelling the shipped half's serverBranchCellHtml writes, one
+  // waiting mark naming every TASK a held row still waits for and no mark on a row that is
+  // not held, so the two renderers stay byte for byte.
   function branchCellHtml(row, rows) {
-    if (row.blocked === undefined) {
+    var waiting = waitingOn(row, rows)
+    if (waiting.length === 0) {
       return '<td>' + (row.branch === row.task ? '' : escapeHtml(row.branch)) + '</td>'
     }
     var branch = row.branch === row.task ? '' : escapeHtml(row.branch) + ' '
-    var mark = isHeld(row, rows)
-      ? '<span class="waiting">blocked by ' + escapeHtml(row.blocked.task) + '</span>'
-      : '<span class="muted">blocked by ' + escapeHtml(row.blocked.task) + '</span>'
+    var mark = '<span class="waiting">blocked by ' + waiting.map(function (entry) { return escapeHtml(entry.task) }).join(', ') + '</span>'
     return '<td>' + branch + mark + '</td>'
   }
 
@@ -444,10 +462,12 @@ function pageScript(): string {
       + '</tr>'
   }
 
+  // A completed row — the shipped half's serverArchiveRowHtml, every blocker its record
+  // carries named in one muted mark, so the two renderers stay byte for byte.
   function archiveRowHtml(record) {
     var blockedBy = record.blocked === undefined
       ? ''
-      : ' <span class="muted">blocked by ' + escapeHtml(record.blocked.task) + '</span>'
+      : ' <span class="muted">blocked by ' + record.blocked.map(function (entry) { return escapeHtml(entry.task) }).join(', ') + '</span>'
     return '<tr>'
       + '<td>' + escapeHtml(record.task) + '</td>'
       + '<td>' + escapeHtml(record.branch) + blockedBy + '</td>'

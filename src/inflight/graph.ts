@@ -18,12 +18,12 @@ export type Vocabulary = {
 }
 
 /** What one in-flight TASK's branch changed, relative to the BASE_BRANCH, plus the blockedBy
- *  edge its MANIFEST records. */
+ *  edges its MANIFEST records — empty when it records no `blocked`. */
 export type TaskChange = {
   readonly task: string
   readonly editedCapabilities: readonly string[]
   readonly changedTerms: readonly string[]
-  readonly blockedBy: BlockedBy | undefined
+  readonly blockedBy: readonly BlockedBy[]
 }
 
 /** A TASK whose MANIFEST or branch could not be read at all. */
@@ -44,7 +44,7 @@ export function computeGraph(input: {
   const standing = new Set(input.queue)
   const entries = input.changes.map(change => entryFor(change, input.vocabulary, standing))
   const failed = input.failures.map(
-    (failure): TaskEntry => ({ task: failure.task, writes: [], reopened: [], blockedBy: null, problem: failure.reason }),
+    (failure): TaskEntry => ({ task: failure.task, writes: [], reopened: [], blockedBy: [], problems: [failure.reason] }),
   )
   const tasks = [...entries, ...failed].sort((a, b) => compareStrings(a.task, b.task))
   return { tasks, relationships: relationshipsAmong(entries) }
@@ -65,20 +65,19 @@ function entryFor(change: TaskChange, vocabulary: Vocabulary, standing: Readonly
     .map((capability): Node => ({ kind: 'capability', name: capability.capability }))
     .sort((a, b) => compareStrings(a.name, b.name))
 
-  // The edge is the manifest fact itself, drawn whether or not the named TASK stands on the
-  // queue; a name the queue does not hold rides beside it as a problem, because the TASK's
-  // own edges are still real even when the name it waits behind is not.
-  const blockedBy: BlockedBy | null = change.blockedBy ?? null
-  const problem =
-    change.blockedBy !== undefined && !standing.has(change.blockedBy.task)
-      ? `blocked by ${change.blockedBy.task}, which the queue does not hold`
-      : null
+  // Each edge is the manifest fact itself, drawn whether or not the named TASK stands on the
+  // queue; each name the queue does not hold rides beside its edge as a problem of its own,
+  // because the TASK's edges are still real even when a name it waits behind is not.
+  const blockedBy = [...change.blockedBy]
+  const problems = blockedBy
+    .filter(edge => !standing.has(edge.task))
+    .map(edge => `blocked by ${edge.task}, which the queue does not hold`)
 
-  return { task: change.task, writes, reopened, blockedBy, problem }
+  return { task: change.task, writes, reopened, blockedBy, problems }
 }
 
 /**
- * The relationship a shared node raises, once every node a blockedBy edge already connects
+ * The relationship a shared node raises, once every node the blockedBy edges already connect
  * is left out. The glossary file is excluded from the walk entirely: every TERM lives
  * there, so two TASK that touched two unrelated words would otherwise always relate through it —
  * a fact about the format, not about the TASKs' work. A TERM node still carries the real signal.
@@ -110,7 +109,8 @@ function nodeKey(node: Node): string {
   return `${node.kind}:${node.name}`
 }
 
-/** Which TASK a blockedBy edge connects, as the component each task's name maps to. */
+/** Which TASK the blockedBy edges connect, as the component each task's name maps to: a
+ *  waiting TASK joins every TASK its edges name in one group. */
 function connectedComponents(entries: readonly TaskEntry[]): ReadonlyMap<string, string> {
   const parent = new Map<string, string>(entries.map(entry => [entry.task, entry.task]))
   const find = (task: string): string => {
@@ -121,9 +121,10 @@ function connectedComponents(entries: readonly TaskEntry[]): ReadonlyMap<string,
     return root
   }
   for (const entry of entries) {
-    if (entry.blockedBy === null) continue
-    if (!parent.has(entry.blockedBy.task)) continue
-    parent.set(find(entry.task), find(entry.blockedBy.task))
+    for (const edge of entry.blockedBy) {
+      if (!parent.has(edge.task)) continue
+      parent.set(find(entry.task), find(edge.task))
+    }
   }
   const roots = new Map<string, string>()
   for (const task of parent.keys()) roots.set(task, find(task))

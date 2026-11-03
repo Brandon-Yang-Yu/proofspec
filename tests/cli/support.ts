@@ -163,7 +163,7 @@ export async function makeGitRepo(files: Readonly<Record<string, string>>): Prom
 /**
  * Enters a task into the conventional queue directory, on its own branch — off `main` unless
  * `onto` names another branch to build it from instead. The MANIFEST records the given
- * `blocked` exactly, and no field at all when none is given. Shared by `cli` and `inflight`'s
+ * `blocked` list exactly, and no field at all when none is given. Shared by `cli` and `inflight`'s
  * own end-to-end tests, since both prove behaviour of the same command against the same
  * fixture shape.
  */
@@ -172,7 +172,7 @@ export async function enterTask(
   task: string,
   options: {
     readonly edit: string
-    readonly blocked?: { readonly task: string; readonly reason: string }
+    readonly blocked?: readonly { readonly task: string; readonly reason: string }[]
     readonly onto?: string
   },
 ): Promise<void> {

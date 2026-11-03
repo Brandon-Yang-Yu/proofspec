@@ -301,8 +301,9 @@ still standing on the queue is finished work the pass has not pruned yet, and it
 muted row says what it is: work already landed, not work still standing.
 
 <!-- scenarios: generated -->
-- "A TASK whose MANIFEST carries a blocked names on its row the TASK that blocks it" → tests/docket/page.test.ts
+- "A held row names each TASK it still waits for, and only those" → tests/docket/page.test.ts
 - "A merged entry still on the queue keeps its own row, shown muted" → tests/docket/page.test.ts
+- "A row that is not held names no blocker" → tests/docket/page.test.ts
 - "Every queue entry renders its own row, however its blocked names another entry" → tests/docket/page.test.ts
 - "Rows stand with TASKs that are not held before TASKs that are held, in name order within each group" → tests/docket/page.test.ts
 - "The page shows no fraction and no disclosure" → tests/docket/page.test.ts

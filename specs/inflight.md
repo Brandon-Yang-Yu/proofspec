@@ -28,8 +28,11 @@ absent field says, so there is nothing to refuse.
 <!-- scenarios: generated -->
 - "A MANIFEST missing a required field is refused, naming the field" → tests/inflight/manifest.test.ts
 - "A MANIFEST whose JSON does not parse is refused, naming why" → tests/inflight/manifest.test.ts
-- "A `blocked` present but missing its `reason` is refused, naming why" → tests/inflight/manifest.test.ts
-- "A `blocked` present but missing its `task` is refused, naming why" → tests/inflight/manifest.test.ts
+- "A `blocked` entry missing its `reason` is refused, naming why, wherever it stands in the list" → tests/inflight/manifest.test.ts
+- "A `blocked` entry missing its `task` is refused, naming why, wherever it stands in the list" → tests/inflight/manifest.test.ts
+- "A `blocked` in the older single form is not refused, and reads as a list of one entry" → tests/inflight/manifest.test.ts
+- "A `blocked` listing several whole entries is not refused, and reads every entry in order" → tests/inflight/manifest.test.ts
+- "A `blocked` that is an empty list is not refused, and reads the same as an absent `blocked`" → tests/inflight/manifest.test.ts
 <!-- /scenarios -->
 
 ### Requirement: A TASK's state is read literally
@@ -66,7 +69,7 @@ fact a reader needs pointed out.
 
 <!-- scenarios: generated -->
 - "A TASK carrying no `blocked` is read from its merge-base with the BASE_BRANCH" → tests/inflight/bases.test.ts
-- "A TASK whose `blocked` names a TASK not present in the queue at all carries a" → tests/inflight/bases.test.ts
+- "A TASK whose `blocked` names TASKs the queue does not hold carries one named" → tests/inflight/bases.test.ts
 - "A TASK whose `blocked` names a TASK that has merged is read from the BASE_BRANCH" → tests/inflight/bases.test.ts
 - "A TASK whose `blocked` names a merged TASK measures against the BASE_BRANCH even" → tests/inflight/end-to-end.test.ts
 - "A TASK whose own state has reached merged is not read into the graph at all" → tests/inflight/bases.test.ts
@@ -169,9 +172,10 @@ ancestry behind the name to check, and asking git for one would turn a plain man
 fact into a verdict nobody asked for.
 
 <!-- scenarios: generated -->
-- "A `blockedBy` edge carrying its reason is drawn straight from the MANIFEST" → tests/inflight/graph.test.ts
 - "A `blockedBy` edge is drawn though neither branch is an ancestor of the other" → tests/inflight/graph.test.ts
-- "A `blocked` naming a TASK absent from the queue is a named problem, not a broken claim" → tests/inflight/end-to-end.test.ts
+- "Each name in `blocked` the queue does not hold is its own named problem, not a" → tests/inflight/end-to-end.test.ts
+- "Every TASK a waiting TASK's edges name joins it in one group, so the blockers'" → tests/inflight/graph.test.ts
+- "One `blockedBy` edge is drawn for each entry of `blocked`, each carrying its own reason" → tests/inflight/graph.test.ts
 <!-- /scenarios -->
 
 ### Requirement: A relationship is a shared CAPABILITY_FILE or TERM with no blockedBy edge already explaining it

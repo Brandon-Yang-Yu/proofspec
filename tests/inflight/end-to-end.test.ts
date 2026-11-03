@@ -70,26 +70,32 @@ it('answers identically, in the same order, on two runs over an unmoved reposito
 })
 
 // Requirement: The graph draws a blockedBy edge straight from the MANIFEST
-// Scenario: A `blocked` naming a TASK absent from the queue is a named problem, not a broken claim
-// GIVEN a TASK blocked on a name the queue does not hold
+// Scenario: Each name in `blocked` the queue does not hold is its own named problem, not a
+//           broken claim
+// GIVEN a TASK whose `blocked` names one TASK on the queue and two names the queue does not hold
 // WHEN the inflight command is run
-// THEN the answer carries a problem naming that TASK, the blockedBy edge still stands, and no
-//      ancestry verdict appears anywhere
-it('names a problem, not a broken claim, when blocked names a TASK absent from the queue', async () => {
+// THEN the answer carries two separate problems, one naming each absent name, a blockedBy edge
+//      still stands for each of the three entries, and no ancestry verdict appears anywhere
+it('names each blocked name the queue does not hold as its own problem, not a broken claim', async () => {
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
-  await enterTask(repo, 'b', { edit: 'specs/cli.md' })
-  await repo.write(
-    '.proofspec/dispatch/b/MANIFEST',
-    JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/b', blocked: { task: 'ghost', reason: 'needs it' } }),
-  )
+  await enterTask(repo, 'a', { edit: 'specs/cli.md' })
+  const blocked = [
+    { task: 'a', reason: "needs a's parser" },
+    { task: 'ghost', reason: 'needs it' },
+    { task: 'phantom', reason: 'needs that too' },
+  ]
+  await enterTask(repo, 'b', { edit: 'specs/cli.md', blocked })
 
   const graph = graphOf(await inflight({ cwd: repo.root }))
 
   const b = graph.tasks.find(one => one.task === 'b')
-  expect(b?.problem).toContain('ghost')
-  expect(b?.blockedBy).toEqual({ task: 'ghost', reason: 'needs it' })
+  expect(b?.problems).toHaveLength(2)
+  expect(b?.problems.filter(problem => problem.includes('ghost'))).toHaveLength(1)
+  expect(b?.problems.filter(problem => problem.includes('phantom'))).toHaveLength(1)
+  expect(b?.problems.filter(problem => problem.includes('ghost') && problem.includes('phantom'))).toEqual([])
+  expect(b?.blockedBy).toEqual(blocked)
   expect(b?.writes).toEqual([{ kind: 'capability', name: 'cli' }])
-  expect(JSON.stringify(graph)).not.toContain('ancestor')
+  expect(JSON.stringify(graph)).not.toMatch(/ancest/i)
 })
 
 // Requirement: The graph reads each in-flight TASK from the BASE_BRANCH
@@ -115,7 +121,7 @@ it('measures against the BASE_BRANCH, not the merged branch, when blocked names 
   // Before a's work lands, the BASE_BRANCH does not hold it, so b is charged with it.
   const b = graph.tasks.find(one => one.task === 'b')
   expect(b?.writes).toEqual([{ kind: 'capability', name: 'a' }, { kind: 'capability', name: 'b' }])
-  expect(b?.blockedBy).toEqual({ task: 'a', reason: "needs a's work" })
+  expect(b?.blockedBy).toEqual([{ task: 'a', reason: "needs a's work" }])
 
   await repo.git(['merge', '--no-ff', '-m', 'land a', 'work/a'])
   const landed = graphOf(await inflight({ cwd: repo.root }))

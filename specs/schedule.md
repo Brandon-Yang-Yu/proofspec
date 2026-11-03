@@ -25,9 +25,12 @@ the moment the graph would call the block gone, or released while the graph stil
 live.
 
 <!-- scenarios: generated -->
+- "A TASK blocked on several TASKs is released once every one of them is no longer live" → tests/schedule/holds.test.ts
+- "A TASK blocked on two TASKs stays held while one is still in flight, though the other has merged" → tests/schedule/holds.test.ts
 - "A TASK carrying no `blocked` carries no hold status at all" → tests/schedule/holds.test.ts
 - "A TASK held on a TASK that has since merged is dispatched" → tests/schedule/end-to-end.test.ts
 - "A TASK held on a still in-flight TASK is not dispatched" → tests/schedule/end-to-end.test.ts
+- "A TASK is held whichever of its entries names the TASK still in flight" → tests/schedule/holds.test.ts
 - "A TASK whose `blocked` names a TASK absent from the queue entirely is released" → tests/schedule/holds.test.ts
 - "A TASK whose `blocked` names a merged TASK is released" → tests/schedule/holds.test.ts
 - "A TASK whose `blocked` names a still in-flight TASK is held" → tests/schedule/holds.test.ts
@@ -119,6 +122,8 @@ queue directory — and what changed is where the removed entry goes.
 <!-- scenarios: generated -->
 - "A merged TASK an in-flight TASK still names is kept" → tests/schedule/end-to-end.test.ts
 - "A merged TASK an in-flight TASK's `blocked` still names is not pruned" → tests/schedule/prune.test.ts
+- "A merged TASK named by any entry of an in-flight TASK's `blocked`, not only the first, is not pruned" → tests/schedule/prune.test.ts
+- "A merged TASK no entry names is pruned, though in-flight TASKs' `blocked` name other TASKs" → tests/schedule/prune.test.ts
 - "A merged TASK no in-flight TASK's `blocked` names is pruned" → tests/schedule/prune.test.ts
 - "A merged TASK nothing still names is pruned from the queue directory" → tests/schedule/end-to-end.test.ts
 - "A merged TASK only a merged TASK's `blocked` still names is pruned" → tests/schedule/prune.test.ts

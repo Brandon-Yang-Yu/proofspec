@@ -1,5 +1,6 @@
 import { assertNever } from '../assert-never.ts'
 import type { Graph, Node, Relationship, TaskEntry } from '../inflight/index.ts'
+import { waitingOn } from '../docket/index.ts'
 import type { Docket, DocketRow, OutstandingRuling } from '../docket/index.ts'
 import { describeFinding, severityOf, type Finding } from '../guard/index.ts'
 import type { ImpactNode } from '../impact/index.ts'
@@ -421,10 +422,10 @@ function renderInflight(graph: Graph): string {
 function renderTask(task: TaskEntry): string {
   const lines = [
     `${task.task}  writes: ${nodeList(task.writes)}  reopened: ${nodeList(task.reopened)}`,
-    task.blockedBy === null ? undefined : `    blockedBy ${task.blockedBy.task} (${task.blockedBy.reason})`,
-    task.problem === null ? undefined : `    problem: ${task.problem}`,
+    ...task.blockedBy.map(edge => `    blockedBy ${edge.task} (${edge.reason})`),
+    ...task.problems.map(problem => `    problem: ${problem}`),
   ]
-  return lines.filter(line => line !== undefined).join('\n')
+  return lines.join('\n')
 }
 
 function renderRelationship(relationship: Relationship): string {
@@ -462,7 +463,7 @@ function renderDocket(report: Docket): string {
     return 'no TASK in the queue'
   }
   const parts: string[] = []
-  if (report.rows.length > 0) parts.push(report.rows.map(renderDocketRow).join('\n'))
+  if (report.rows.length > 0) parts.push(report.rows.map(row => renderDocketRow(row, report.rows)).join('\n'))
   if (report.problems.length > 0) {
     parts.push(['problems:', ...report.problems.map(problem => `  ${problem.task}: ${problem.reason}`)].join('\n'))
   }
@@ -472,16 +473,19 @@ function renderDocket(report: Docket): string {
   return parts.join('\n\n')
 }
 
-function renderDocketRow(row: DocketRow): string {
+function renderDocketRow(row: DocketRow, rows: readonly DocketRow[]): string {
   const pace = row.phase === null ? 'no phase' : `${row.phase} (round ${row.round})`
   const inState = `in state ${humanAge(row.stateAgeSeconds)}`
   const inPhase = row.phaseAgeSeconds === null ? 'no phase' : `in phase ${humanAge(row.phaseAgeSeconds)}`
   const sinceMove = row.heartbeatAgeSeconds === null ? 'no heartbeat' : `moved ${humanAge(row.heartbeatAgeSeconds)} ago`
   const session = row.session.listed ? row.session.attach : 'no session'
-  // The blocked naming rides in the branch's segment, the same place the row's own facts
-  // carry it — nothing at all when the MANIFEST records no blocker, the same honest absence
-  // `no phase` and `no session` spell for the facts a row may not hold.
-  const blockedBy = row.blocked === undefined ? '' : ` blockedBy ${row.blocked.task} (${row.blocked.reason})`
+  // Each blocker the row still waits for rides in the branch's segment, by the same rule the
+  // rendered page keeps — nothing at all for a row that is not held, since a merged or
+  // unrecorded blocker waits on nothing; the same honest absence `no phase` and `no session`
+  // spell for the facts a row may not hold.
+  const blockedBy = waitingOn(row, rows)
+    .map(entry => ` blockedBy ${entry.task} (${entry.reason})`)
+    .join('')
   return `  ${row.task}  ${row.state}  ${pace}  on ${row.branch}${blockedBy}  ${inState}  ${inPhase}  ${sinceMove}  ${session}`
 }
 

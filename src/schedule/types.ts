@@ -12,9 +12,10 @@ export const BUILDING = 'building'
  * asked to prove before anyone acts on it. */
 export const MERGEABLE = 'mergeable'
 
-/** One in-flight TASK whose `blocked` names another TASK, and whether that hold still stands. */
+/** One in-flight TASK whose `blocked` names other TASKs, and whether that hold still stands:
+ *  held, `on` every named TASK still live in the MANIFEST's list order, or released. */
 export type HoldStatus =
-  | { readonly kind: 'held'; readonly task: string; readonly on: string }
+  | { readonly kind: 'held'; readonly task: string; readonly on: readonly string[] }
   | { readonly kind: 'released'; readonly task: string }
 
 /** A LEASE as it stands on disk: only when it was taken — nothing about whether it is alive. */

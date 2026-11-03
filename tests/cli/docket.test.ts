@@ -3,12 +3,13 @@
 import { afterEach, expect, it } from 'vitest'
 import { docket, exitCodeOf, renderAnswer } from '../../src/cli/index.ts'
 import { writePhase } from '../../src/cli/queue.ts'
+import type { BlockedBy } from '../../src/inflight/types.ts'
 import { cleanupRepos, makeRepo } from './support.ts'
 
 afterEach(cleanupRepos)
 
-/** A MANIFEST fixture: the given `blocked` recorded exactly, or no field at all when none is given. */
-function manifestFor(task: string, blocked?: { readonly task: string; readonly reason: string }): string {
+/** A MANIFEST fixture: the given `blocked` list recorded exactly, or no field at all when none is given. */
+function manifestFor(task: string, blocked?: readonly BlockedBy[]): string {
   return blocked === undefined
     ? JSON.stringify({ intentRef: 'docs/x.md', branch: `work/${task}` })
     : JSON.stringify({ intentRef: 'docs/x.md', branch: `work/${task}`, blocked })
@@ -23,31 +24,40 @@ const FILES = {
   '.proofspec/schedule/raised.jsonl': `${JSON.stringify({ kind: 'raised', key: 'capability:spec-tree:alpha,beta', at: '2026-09-16T10:00:00.000Z' })}\n`,
 }
 
+/**
+ * The text answer's line for one TASK: the row whose first word is the TASK's name. Names are
+ * checked within this line only, so a name standing elsewhere in the answer proves nothing here.
+ */
+function lineOf(answer: string, task: string): string {
+  const line = answer.split('\n').find(one => one.trim().split(/\s+/)[0] === task)
+  if (line === undefined) throw new Error(`no line for ${task} in:\n${answer}`)
+  return line
+}
+
 // Requirement: A command answers the docket, as text for a person by default
 // Scenario: The docket command answers as text for a person by default
-// GIVEN a queue holding a TASK whose MANIFEST records a `blocked` naming another TASK, one recording none,
-//      a problem, and an outstanding ruling
+// GIVEN a queue holding a TASK whose MANIFEST records a `blocked` naming another TASK still on the queue
+//      whose state word is not merged, one recording none, a problem, and an outstanding ruling
 // WHEN the docket command is run with no format named
-// THEN the answer is the text a person reads — the TASK's row and its state word, the blocked TASK's line
-//      rendering blockedBy with the TASK and reason it names, the unblocked TASK's line rendering nothing of
-//      the kind — not the JSON a program parses
+// THEN the answer is the text a person reads: each TASK's row and its state word, the blocked TASK's line
+//      naming the TASK it waits for and the reason, the unblocked TASK's line naming no blocker, and not
+//      the JSON a program parses
 it('answers the docket as text for a person by default', async () => {
   const repo = await makeRepo({
     ...FILES,
-    '.proofspec/dispatch/held/MANIFEST': manifestFor('held', { task: 'alpha', reason: 'lands behind alpha' }),
-    '.proofspec/dispatch/held/state': 'building',
+    '.proofspec/dispatch/held/MANIFEST': manifestFor('held', [{ task: 'alpha', reason: 'waits on its base' }]),
+    '.proofspec/dispatch/held/state': 'queued',
   })
 
   const answer = renderAnswer(await docket({ cwd: repo.root, docket: { listSessions: async () => [] } }))
 
-  expect(answer).toContain('alpha')
-  expect(answer).toContain('building')
-  // The blocked TASK's line names its blocker and the reason; the unblocked TASK's line names
-  // nothing — and the old `from <base>` naming is gone from the row entirely.
-  expect(answer).toContain('blockedBy alpha (lands behind alpha)')
-  const freeRow = answer.split('\n').find(line => line.trimStart().startsWith('alpha'))
-  expect(freeRow).toBeDefined()
-  expect(freeRow).not.toContain('blockedBy')
+  expect(lineOf(answer, 'alpha')).toContain('building')
+  expect(lineOf(answer, 'held')).toContain('queued')
+  // The blocker is `alpha`, still building; the reason rides on the same line.
+  expect(lineOf(answer, 'held')).toContain('alpha')
+  expect(lineOf(answer, 'held')).toContain('waits on its base')
+  expect(lineOf(answer, 'alpha')).not.toContain('held')
+  expect(lineOf(answer, 'alpha')).not.toContain('waits on its base')
   expect(answer).not.toContain('from main')
   expect(() => JSON.parse(answer)).toThrow()
 })
@@ -60,21 +70,81 @@ it('answers the docket as text for a person by default', async () => {
 it('answers the docket as JSON on request, carrying the same content', async () => {
   const repo = await makeRepo({
     ...FILES,
-    '.proofspec/dispatch/held/MANIFEST': manifestFor('held', { task: 'alpha', reason: 'lands behind alpha' }),
+    '.proofspec/dispatch/held/MANIFEST': manifestFor('held', [{ task: 'alpha', reason: 'lands behind alpha' }]),
     '.proofspec/dispatch/held/state': 'building',
   })
   const outcome = await docket({ cwd: repo.root, docket: { listSessions: async () => [] } })
 
   const answer = renderAnswer(outcome, { format: 'json' })
-  const parsed = JSON.parse(answer) as { rows: { task: string; state: string; blocked?: { task: string; reason: string } }[]; problems: { task: string }[]; outstanding: { key: string }[] }
+  const parsed = JSON.parse(answer) as { rows: { task: string; state: string; blocked?: { task: string; reason: string }[] }[]; problems: { task: string }[]; outstanding: { key: string }[] }
 
   expect(parsed.rows.map(row => row.task)).toEqual(['alpha', 'held'])
   expect(parsed.rows[0]?.state).toBe('building')
-  // The blocked TASK's row carries the field exactly; the free TASK's row carries no field at all.
+  // The blocked TASK's row carries the list the MANIFEST reads as; the free TASK's row carries no field at all.
   expect(parsed.rows[0]).not.toHaveProperty('blocked')
-  expect(parsed.rows[1]?.blocked).toEqual({ task: 'alpha', reason: 'lands behind alpha' })
+  expect(parsed.rows[1]?.blocked).toEqual([{ task: 'alpha', reason: 'lands behind alpha' }])
   expect(parsed.problems.map(problem => problem.task)).toEqual(['broken'])
   expect(parsed.outstanding.map(one => one.key)).toEqual(['capability:spec-tree:alpha,beta'])
+})
+
+// Requirement: A command answers the docket, as text for a person by default
+// Scenario: A text row names each TASK it still waits for, and none that has merged or that the queue holds no record of
+// GIVEN a queue holding a TASK whose `blocked` lists two TASKs still on the queue whose state words are not
+//      merged - one building, one only queued and not yet started - one TASK that has merged but still
+//      stands on the queue, and one name the queue holds no record of
+// WHEN the docket command is run with no format named
+// THEN that TASK's line names both TASKs still on the queue whose state word is not merged, the queued one
+//      as much as the building one, and names neither the merged TASK nor the unrecorded name as a TASK it
+//      waits for
+it('names on a text row each TASK still waited for, and none merged or unrecorded', async () => {
+  const repo = await makeRepo({
+    '.proofspec/dispatch/waiter/MANIFEST': manifestFor('waiter', [
+      { task: 'builder', reason: 'first reason' },
+      { task: 'landed', reason: 'second reason' },
+      { task: 'starter', reason: 'third reason' },
+      { task: 'ghost', reason: 'fourth reason' },
+    ]),
+    '.proofspec/dispatch/waiter/state': 'queued',
+    '.proofspec/dispatch/builder/MANIFEST': manifestFor('builder'),
+    '.proofspec/dispatch/builder/state': 'building',
+    '.proofspec/dispatch/starter/MANIFEST': manifestFor('starter'),
+    '.proofspec/dispatch/starter/state': 'queued',
+    '.proofspec/dispatch/landed/MANIFEST': manifestFor('landed'),
+    '.proofspec/dispatch/landed/state': 'merged',
+  })
+
+  const answer = renderAnswer(await docket({ cwd: repo.root, docket: { listSessions: async () => [] } }))
+  const line = lineOf(answer, 'waiter')
+
+  expect(line).toContain('builder')
+  expect(line).toContain('starter')
+  expect(line).not.toContain('landed')
+  expect(line).not.toContain('ghost')
+})
+
+// Requirement: A command answers the docket, as text for a person by default
+// Scenario: A text row whose every blocker has merged or is unrecorded names no blocker
+// GIVEN a queue holding a TASK whose `blocked` names only a merged TASK still on the queue, and a TASK whose
+//      `blocked` names only a name the queue holds no record of
+// WHEN the docket command is run with no format named
+// THEN neither TASK's line names a blocker
+it('names no blocker on a text row whose every blocker has merged or is unrecorded', async () => {
+  const repo = await makeRepo({
+    '.proofspec/dispatch/released/MANIFEST': manifestFor('released', [{ task: 'landed', reason: 'first reason' }]),
+    '.proofspec/dispatch/released/state': 'queued',
+    '.proofspec/dispatch/dangling/MANIFEST': manifestFor('dangling', [{ task: 'ghost', reason: 'second reason' }]),
+    '.proofspec/dispatch/dangling/state': 'queued',
+    '.proofspec/dispatch/landed/MANIFEST': manifestFor('landed'),
+    '.proofspec/dispatch/landed/state': 'merged',
+  })
+
+  const answer = renderAnswer(await docket({ cwd: repo.root, docket: { listSessions: async () => [] } }))
+
+  // A blocker named on a line brings its reason with it, so neither the name nor the reason may stand.
+  expect(lineOf(answer, 'released')).not.toContain('landed')
+  expect(lineOf(answer, 'released')).not.toContain('first reason')
+  expect(lineOf(answer, 'dangling')).not.toContain('ghost')
+  expect(lineOf(answer, 'dangling')).not.toContain('second reason')
 })
 
 // Requirement: A command answers the docket, as text for a person by default
@@ -90,8 +160,8 @@ it('carries the phase word and its round on the text row', async () => {
 
   const answer = renderAnswer(await docket({ cwd: repo.root, docket: { listSessions: async () => [] } }))
 
-  expect(answer).toContain('test-review')
-  expect(answer).toContain('round 2')
+  expect(lineOf(answer, 'alpha')).toContain('test-review')
+  expect(lineOf(answer, 'alpha')).toContain('round 2')
 })
 
 // Requirement: A command answers the docket, as text for a person by default

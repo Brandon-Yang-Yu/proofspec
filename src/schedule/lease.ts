@@ -31,7 +31,7 @@ export function leaseDecision(input: {
 
 const QUEUED = 'queued'
 
-/** Which TASKs are ready to dispatch: queued, and not held on another TASK still live. */
+/** Which TASKs are ready to dispatch: queued, and not held on any TASK still live. */
 export function readyToDispatch(tasks: readonly ScheduleTask[], held: ReadonlySet<string>): readonly string[] {
   return tasks.filter(task => task.word === QUEUED && !held.has(task.task)).map(task => task.task)
 }

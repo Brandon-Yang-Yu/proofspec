@@ -1452,8 +1452,8 @@ function vocabularyOf(specs: readonly CapabilitySpec[]): Vocabulary {
 }
 
 /** What one in-flight TASK's branch changed, relative to the BASE_BRANCH — or why it could not
- * be measured. The blockedBy edge is the manifest fact, carried as the TASK's MANIFEST records
- * it; nothing about it is git's to confirm. */
+ * be measured. The blockedBy edges are the manifest fact, carried as the TASK's MANIFEST records
+ * them; nothing about them is git's to confirm. */
 async function measure(cwd: string, basis: TaskBasis): Promise<{ readonly ok: true; readonly change: TaskChange } | { readonly ok: false; readonly reason: string }> {
   const changedPaths = await changedSpecPaths({ cwd, branch: basis.manifest.branch, against: basis.against, specsDir: DEFAULT_SPECS_DIR })
   if (!changedPaths.ok) return { ok: false, reason: changedPaths.reason }
@@ -1466,7 +1466,7 @@ async function measure(cwd: string, basis: TaskBasis): Promise<{ readonly ok: tr
 
   return {
     ok: true,
-    change: { task: basis.task, editedCapabilities, changedTerms: changed, blockedBy: basis.manifest.blocked },
+    change: { task: basis.task, editedCapabilities, changedTerms: changed, blockedBy: basis.manifest.blocked ?? [] },
   }
 }
 

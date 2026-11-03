@@ -143,7 +143,7 @@ it('reclaims a stale LEASE exactly once when two passes race to reclaim it', asy
   expect([...planOf(first).started, ...planOf(second).started]).toEqual(['a'])
 })
 
-// Requirement: A TASK held on another is released once the held-on TASK is no longer live
+// Requirement: A TASK is held while any TASK it names is still live
 // Scenario: A TASK held on a still in-flight TASK is not dispatched
 // GIVEN a queued TASK whose `blocked` names another TASK that is itself still in flight
 // WHEN a scheduling pass runs
@@ -161,7 +161,7 @@ it('does not dispatch a TASK held on a TASK that is still live', async () => {
   expect(plan.started).not.toContain('b')
 })
 
-// Requirement: A TASK held on another is released once the held-on TASK is no longer live
+// Requirement: A TASK is held while any TASK it names is still live
 // Scenario: A TASK held on a TASK that has since merged is dispatched
 // GIVEN a queued TASK whose `blocked` names a TASK whose own state has reached merged
 // WHEN a scheduling pass runs
@@ -355,7 +355,7 @@ it('moves the pruned entry whole into the archive, exactly as it stood', async (
   const files = {
     LEASE: '2026-09-21T09:00:00.000Z',
     INTENT: 'the intent of a',
-    acceptance: 'the acceptance run of a',
+    'acceptance.md': 'the acceptance run of a',
     heartbeat: '2026-09-21T09:05:00.000Z',
     phase: JSON.stringify({ phase: 'merge', round: 1, since: 1_789_950_000_000 }),
     'phase-history': `${JSON.stringify({ phase: 'build-green', round: 1, since: 1_789_940_000_000 })}\n${JSON.stringify({ phase: 'merge', round: 1, since: 1_789_950_000_000 })}\n`,
@@ -742,12 +742,18 @@ it('cannot run a pass with a ready TASK and no countSessions action', async () =
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
   await enterTask(repo, 'a', { edit: 'specs/cli.md' })
 
+  // Every other action given, so the refusal can only be pinned on the missing countSessions.
   const outcome = await schedule({
     cwd: repo.root,
-    schedule: { startSession: async () => {}, judge: async () => ({ kind: 'resolved' }) },
+    schedule: {
+      startSession: async () => {},
+      judge: async () => ({ kind: 'resolved' }),
+      notifyHuman: async () => {},
+    },
   })
 
   expect(outcome.kind).toBe('cannot-run')
+  expect(outcome).toEqual({ kind: 'cannot-run', reason: expect.stringContaining('countSessions') })
 })
 
 // Requirement: A scheduling pass is triggered by events, not a resident process or a timer

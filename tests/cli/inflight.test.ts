@@ -21,14 +21,14 @@ function graphOf(outcome: Outcome): Graph {
 //      no basedOn field, no verified or broken vocabulary anywhere
 it('answers the inflight command as JSON by default', async () => {
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
-  await enterTask(repo, 'a', { edit: 'specs/cli.md', blocked: { task: 'b', reason: 'lands behind b' } })
+  await enterTask(repo, 'a', { edit: 'specs/cli.md', blocked: [{ task: 'b', reason: 'lands behind b' }] })
   await enterTask(repo, 'b', { edit: 'specs/cli.md' })
 
   const answer = renderAnswer(await inflight({ cwd: repo.root }))
   const parsed = JSON.parse(answer) as { tasks: { task: string; blockedBy: unknown }[] }
 
-  expect(parsed.tasks.find(one => one.task === 'a')?.blockedBy).toEqual({ task: 'b', reason: 'lands behind b' })
-  expect(parsed.tasks.find(one => one.task === 'b')?.blockedBy).toBeNull()
+  expect(parsed.tasks.find(one => one.task === 'a')?.blockedBy).toEqual([{ task: 'b', reason: 'lands behind b' }])
+  expect(parsed.tasks.find(one => one.task === 'b')?.blockedBy).toEqual([])
   expect(answer).not.toContain('basedOn')
   expect(answer).not.toContain('verified')
   expect(answer).not.toContain('broken')
@@ -49,7 +49,7 @@ it('exits its ok code even when the graph carries problems', async () => {
 
   const outcome = await inflight({ cwd: repo.root })
 
-  expect(graphOf(outcome).tasks[0]?.problem).not.toBeNull()
+  expect(graphOf(outcome).tasks[0]?.problems).toHaveLength(1)
   expect(exitCodeOf(outcome)).toBe(0)
 })
 
