@@ -12,9 +12,10 @@ own history begins, and what it shares with its neighbours.
 
 ### Requirement: A MANIFEST that cannot stand is refused, naming why
 
-Reading a MANIFEST SHALL refuse it, naming why, when its JSON does not parse, when a
-required field is missing, or when its `blocked` is present but missing its `task` or
-its `reason`.
+Reading a MANIFEST SHALL refuse it, naming why, in four cases: its JSON does not parse;
+a required field is missing; its `blocked` is present but is an empty list; or any entry
+of its `blocked` is missing its `task` or its `reason`. A `blocked` written in the older
+single form, `{task, reason}`, SHALL NOT be refused. It reads as a list of one entry.
 
 A hand-off nobody can trust is worse than none. A MANIFEST silently dropped would leave a
 TASK invisible to the graph; one silently accepted half-shaped would leave it present under
@@ -49,9 +50,9 @@ moment's confusion, a TASK wrongly dropped costs the graph its whole purpose.
 
 Computing the graph SHALL read each in-flight TASK's edges relative to the merge-base of
 its own branch with the BASE_BRANCH, always. A TASK whose own state has reached merged
-SHALL NOT be read into the graph at all. A TASK whose `blocked` names a TASK the queue
-does not hold SHALL still be read from that merge-base, and SHALL carry a named problem
-naming the TASK the queue does not hold.
+SHALL NOT be read into the graph at all. A TASK whose `blocked` names one or more TASKs
+the queue does not hold SHALL still be read from that merge-base. It SHALL carry one
+named problem for each name the queue does not hold.
 
 A blocked TASK's branch is cut from the BASE_BRANCH like any other — the hold decides
 when the TASK may start, not where its branch begins — so the merge-base with the
@@ -153,11 +154,12 @@ would put a promise in the spec no scenario could prove.
 
 ### Requirement: The graph draws a blockedBy edge straight from the MANIFEST
 
-The graph SHALL draw a TASK-to-TASK edge — named `blockedBy` — from a TASK to the TASK
-its `blocked` names, carrying the `reason` the MANIFEST records. Nothing SHALL be
-verified in git to draw it: no TASK's ancestry is claimed, so none is checked. A
-`blocked` naming a TASK absent from the queue is that named problem, not a broken
-claim.
+The graph SHALL draw one TASK-to-TASK edge, named `blockedBy`, for each entry of a
+TASK's `blocked`. Each edge runs from the waiting TASK to the TASK that entry names, and
+carries that entry's own `reason`. Every TASK the edges name SHALL join the waiting TASK
+in one connected group, just as a single edge does. Nothing SHALL be verified in git to
+draw an edge: no TASK's ancestry is claimed, so none is checked. Each name the queue does
+not hold is its own named problem, not a broken claim.
 
 The `blocked` field is a human's word for why a TASK waits, not a git fact. The blocked
 TASK's branch is cut from the BASE_BRANCH, never from the blocker's, so there is no

@@ -10,12 +10,14 @@ It reads `inflight`'s answer the way `cli` reads a TASK's own MANIFEST and state
 something to act on, not something to recompute. `specs/inflight.md` is not touched by this
 capability — the graph still only reports.
 
-### Requirement: A TASK held on another is released once the held-on TASK is no longer live
+### Requirement: A TASK is held while any TASK it names is still live
 
-A TASK whose MANIFEST carries a `blocked` naming another TASK SHALL be held while that
-named TASK is on the queue and still in flight, and released the moment it is not —
-whether because the named TASK's own state has reached merged, or because the queue
-holds no record of it at all.
+A TASK whose MANIFEST carries a `blocked` SHALL be held while any TASK its entries name
+is on the queue and still in flight. It SHALL be released once every TASK its entries
+name is no longer live: either that TASK's own state has reached merged, or the queue
+holds no record of it at all. A `blocked` with one entry SHALL behave exactly as a single
+blocker always has. The entries carry no order: the hold waits for all of them, in
+whatever order they finish.
 
 There is exactly one graph of what is in flight, and both the hold and the graph read it
 the same way. A hold with its own notion of "still live" could disagree with it: held past
@@ -91,7 +93,7 @@ and asks nothing of a human.
 ### Requirement: A merged TASK's queue entry is pruned once nothing still names it
 
 A queue entry whose TASK's state has reached merged SHALL be pruned by a scheduling pass
-once no in-flight TASK's `blocked.task` still names it, and SHALL NOT be pruned before that.
+once no entry of any in-flight TASK's `blocked` still names it, and SHALL NOT be pruned before that.
 Pruning SHALL move the entry whole into the archive directory `.proofspec/archive/<task>/`
 rather than delete it: every file the entry held — its MANIFEST, its `state` file, its LEASE,
 its `INTENT` and `acceptance.md`, its `heartbeat`, its `phase` — arrives in the archive
@@ -101,9 +103,9 @@ rewrite an archived entry afterwards.
 The timing criterion is unchanged. A merged entry has to keep standing for as long as some
 other TASK's `blocked` might still name it: pruning early is exactly what would flip a
 graceful "blocked by a TASK that merged" into a false "blocked by a TASK the queue holds
-no record of at all," naming a TASK that in fact finished cleanly. Once no in-flight TASK
-names it any more, that risk is gone, and the entry leaves the queue for the archive. The
-criterion reads every in-flight TASK's `blocked`, so pruning needs no bookkeeping of its own
+no record of at all," naming a TASK that in fact finished cleanly. Once no entry of any
+in-flight TASK's `blocked` names it any more, that risk is gone, and the entry leaves the
+queue for the archive. The criterion reads every entry of every in-flight TASK's `blocked`, so pruning needs no bookkeeping of its own
 to decide when a name has gone quiet.
 
 The archive is the record of finished work, and it is kept rather than cleaned: completed

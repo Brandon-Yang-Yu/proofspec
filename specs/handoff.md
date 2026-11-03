@@ -45,14 +45,16 @@ refusing it after a directory has already been created under it is one step too 
 ### Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
 
 `enqueue_task` SHALL accept `{ task, intentRef, branch, blocked? }`, where a given
-`blocked` is `{ task, reason }`, and SHALL map it onto a `Manifest` exactly as
-`readManifest` (`src/inflight/manifest.ts`) already reads one: `blocked` omitted writes
-no `blocked` field at all; `blocked` given becomes `blocked: { task, reason }` exactly.
+`blocked` is a list of `{ task, reason }` entries. It SHALL map that input onto a
+`Manifest` exactly as `readManifest` (`src/inflight/manifest.ts`) reads one. When
+`blocked` is left out, the MANIFEST written has no `blocked` field at all. When `blocked`
+is given, the MANIFEST's `blocked` is exactly that list, entry for entry. When `blocked`
+is given as an empty list, `enqueue_task` SHALL refuse with a value naming why, before
+`enqueue()` is called, and SHALL write nothing.
 
-A hand-off varies in one thing — whether some TASK blocks this one, and why — and the
-parameter's presence or absence says all of it. Asking a model to construct anything
-more than that is asking it to know a domain type it should not need to see. No new
-concept is introduced: the mapping is total and exact, not an interpretation.
+A TASK with nothing to wait for leaves `blocked` out, so an empty list has no meaning of
+its own and is refused rather than guessed at. The mapping copies the input as it is and
+interprets nothing.
 
 <!-- scenarios: generated -->
 - "A call with a blocked naming another TASK and a reason maps to a MANIFEST whose blocked is exactly {task, reason}" → tests/handoff/extension.test.ts
@@ -61,7 +63,7 @@ concept is introduced: the mapping is total and exact, not an interpretation.
 
 ### Requirement: enqueue_task answers enqueue()'s own result faithfully, without throwing
 
-Once its `task` has passed validation, `enqueue_task` SHALL call `enqueue(cwd, task,
+Once its input — the `task` name and the `blocked` list — has passed validation, `enqueue_task` SHALL call `enqueue(cwd, task,
 manifest)` (`src/cli/queue.ts`) with the mapped `Manifest` and answer exactly what
 `enqueue()` answers. On a `task` whose name neither the queue nor the archive holds, a
 queue entry now exists — its MANIFEST and a state of `queued` — and `enqueue_task` SHALL
@@ -124,7 +126,7 @@ otherwise have to run by hand — using the same real `startSession`/`judge`/`no
 actions the bare CLI supplies (`tmuxStartSession`, the real judge `src/cli/judge.ts`
 supplies, `stderrNotifyHuman()`), before
 `enqueue_task` returns its own result. A refusal to enqueue — the `task` name failed
-validation, or a TASK of that name already exists — SHALL NOT trigger a pass at all: nothing
+validation, the `blocked` list was given empty, or a TASK of that name already exists — SHALL NOT trigger a pass at all: nothing
 new entered the queue, so there is nothing for a pass to react to.
 
 `specs/schedule.md` already requires that "a scheduling pass is triggered by events... a TASK

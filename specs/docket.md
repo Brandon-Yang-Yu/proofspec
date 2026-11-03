@@ -284,15 +284,19 @@ page is not a second capability beside the view; it is the view, asked more than
 
 ### Requirement: The rendered page gives every queue entry its own row
 
-The rendered page SHALL render every queue entry as its own row. A TASK whose MANIFEST
-carries a `blocked` SHALL name on its row the TASK that blocks it. Rows SHALL stand with
-TASKs that are not held before TASKs that are held, in name order within each group; a
-TASK is held when its `blocked` names a TASK still on the queue whose state word is not
-`merged`. A merged entry still on the queue SHALL keep its own row, shown muted, until a
-scheduling pass prunes its entry. The page SHALL show no fraction and no disclosure.
+The rendered page SHALL render every queue entry as its own row. A TASK is held when any
+entry of its `blocked` names a TASK still on the queue whose state word is not `merged`.
+A held row SHALL name on itself each TASK it still waits for: each TASK its `blocked`
+names that is still on the queue with a state word other than `merged`. A TASK its
+`blocked` names that has merged, or that the queue holds no record of, SHALL NOT be named
+on the row. A row that is not held SHALL name no blocker. Rows SHALL stand with TASKs
+that are not held before TASKs that are held, in name order within each group. A merged
+entry still on the queue SHALL keep its own row, shown muted, until a scheduling pass
+prunes its entry. The page SHALL show no fraction and no disclosure.
 
 A held TASK is waiting, not working, and the rows a person scans first are the rows whose
-work can move; the blocked name on a waiting row says who it waits for. A merged entry
+work can move. The names on a waiting row say who it still waits for, and only those: a
+blocker that has already finished is no longer a reason to wait. A merged entry
 still standing on the queue is finished work the pass has not pruned yet, and its own
 muted row says what it is: work already landed, not work still standing.
 

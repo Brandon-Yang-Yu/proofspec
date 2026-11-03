@@ -71,13 +71,17 @@ branch travels afterwards is the repo's own flow, and no concern of the queue.
 
 The JSON hand-off a TASK's own worktree carries: an `intentRef` saying where the change
 intent is written, a `branch` on which the TASK's work is built, and a `blocked` field
-saying whether the TASK waits behind another TASK. The field is absent when nothing
-blocks the TASK: its branch is cut from the BASE_BRANCH like any other. It is present
-as `blocked: {task, reason}` when the TASK `task` names blocks this one, and `reason`
-argues why it must wait — a sequencing choice a git fact alone cannot express, which is
-why the reason travels with the name. A TASK blocked by nothing carries no argument,
-because building from the BASE_BRANCH is the default course, and the default course is
-the one with nothing to argue.
+saying which TASKs, if any, this TASK waits behind. The field is absent when nothing
+blocks the TASK. Its branch is then cut from the BASE_BRANCH like any other. When
+something does block it, the field is a list that is never empty:
+`blocked: [{task, reason}, ...]`. Each entry names one TASK in `task`. Its `reason` says
+why this TASK must wait behind that one. The reason travels with the name because the
+choice to wait is a decision about order, and the branches alone do not record it. A
+TASK blocked by nothing carries no reason, because building from the BASE_BRANCH is the
+normal course and needs no argument.
+
+A MANIFEST that still holds the older single form, `blocked: {task, reason}`, reads as a
+list of one entry. Nothing already on disk needs rewriting.
 
 The field was named `base` before this change. The MANIFEST files standing in live
 queue entries are rewritten to the new field mechanically, and nothing is lost: queue
