@@ -335,8 +335,8 @@ async function realFireSchedulingPass(plan: SchedulingPassPlan): Promise<void> {
 }
 
 /**
- * The whole of `enqueue_task`'s own job: validate the TASK name and the `blocked` list, flatten the input onto a
- * real `Manifest`, then answer exactly what `enqueue()` answers — its own write outcome is
+ * The whole of `enqueue_task`'s own job: validate the TASK name and the `blocked` list,
+ * flatten the input onto a real `Manifest`, then answer exactly what `enqueue()` answers — its own write outcome is
  * `enqueue()`'s to decide, not re-judged here. Once a TASK is genuinely newly queued, a
  * scheduling pass runs immediately — the event `specs/schedule.md` already names, closed here
  * (`specs/handoff.md`, "A successful enqueue immediately triggers a scheduling pass"). A

@@ -379,8 +379,8 @@ function pageScript(): string {
   function waitingOn(row, rows) {
     if (row.blocked === undefined) return []
     var waiting = []
-    for (var e = 0; e < row.blocked.length; e++) {
-      var named = row.blocked[e].task
+    for (var entryIndex = 0; entryIndex < row.blocked.length; entryIndex++) {
+      var named = row.blocked[entryIndex].task
       var blocker = null
       for (var i = 0; i < rows.length; i++) {
         if (rows[i].task === named) {
@@ -388,7 +388,7 @@ function pageScript(): string {
           break
         }
       }
-      if (blocker !== null && blocker.state !== 'merged') waiting.push(row.blocked[e])
+      if (blocker !== null && blocker.state !== 'merged') waiting.push(row.blocked[entryIndex])
     }
     return waiting
   }

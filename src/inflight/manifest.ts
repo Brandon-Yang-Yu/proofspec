@@ -41,18 +41,13 @@ type BlockedRead =
 function readBlocked(value: unknown): BlockedRead | undefined {
   if (value === undefined) return undefined
   const listed = Array.isArray(value) ? (value as readonly unknown[]) : [value]
-  const [first, ...rest] = listed
-  if (first === undefined) return undefined
+  const reads = listed.map(readEntry)
+  const refused = reads.find(read => !read.ok)
+  if (refused !== undefined && !refused.ok) return refused
 
-  const head = readEntry(first)
-  if (!head.ok) return head
-  const tail: BlockedBy[] = []
-  for (const one of rest) {
-    const entry = readEntry(one)
-    if (!entry.ok) return entry
-    tail.push(entry.entry)
-  }
-  return { ok: true, blocked: [head.entry, ...tail] }
+  const entries = reads.flatMap(read => (read.ok ? [read.entry] : []))
+  const [first, ...rest] = entries
+  return first === undefined ? undefined : { ok: true, blocked: [first, ...rest] }
 }
 
 type EntryRead = { readonly ok: true; readonly entry: BlockedBy } | { readonly ok: false; readonly reason: string }
