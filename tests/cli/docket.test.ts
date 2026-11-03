@@ -70,21 +70,43 @@ it('answers the docket as text for a person by default', async () => {
 it('answers the docket as JSON on request, carrying the same content', async () => {
   const repo = await makeRepo({
     ...FILES,
-    '.proofspec/dispatch/held/MANIFEST': manifestFor('held', [{ task: 'alpha', reason: 'lands behind alpha' }]),
-    '.proofspec/dispatch/held/state': 'building',
+    '.proofspec/dispatch/held/MANIFEST': manifestFor('held', [{ task: 'alpha', reason: 'waits on its base' }]),
+    '.proofspec/dispatch/held/state': 'queued',
   })
   const outcome = await docket({ cwd: repo.root, docket: { listSessions: async () => [] } })
 
   const answer = renderAnswer(outcome, { format: 'json' })
-  const parsed = JSON.parse(answer) as { rows: { task: string; state: string; blocked?: { task: string; reason: string }[] }[]; problems: { task: string }[]; outstanding: { key: string }[] }
+  const parsed = JSON.parse(answer) as { rows: { task: string; state: string; branch: string; blocked?: { task: string; reason: string }[] }[]; problems: { task: string; reason: string }[]; outstanding: { key: string; answerWith: string }[] }
 
   expect(parsed.rows.map(row => row.task)).toEqual(['alpha', 'held'])
   expect(parsed.rows[0]?.state).toBe('building')
   // The blocked TASK's row carries the list the MANIFEST reads as; the free TASK's row carries no field at all.
   expect(parsed.rows[0]).not.toHaveProperty('blocked')
-  expect(parsed.rows[1]?.blocked).toEqual([{ task: 'alpha', reason: 'lands behind alpha' }])
+  expect(parsed.rows[1]?.blocked).toEqual([{ task: 'alpha', reason: 'waits on its base' }])
   expect(parsed.problems.map(problem => problem.task)).toEqual(['broken'])
   expect(parsed.outstanding.map(one => one.key)).toEqual(['capability:spec-tree:alpha,beta'])
+  // Both forms render this one report, so the JSON holding the whole of it means no field a
+  // text row prints (phase, round, session, ages, a ruling's node and tasks) can go missing.
+  if (outcome.kind !== 'docket') throw new Error(`expected a docket report, got ${outcome.kind}`)
+  expect(parsed).toEqual(JSON.parse(JSON.stringify(outcome.report)))
+  // The same content, read off the text form of the very same outcome.
+  const text = renderAnswer(outcome)
+  for (const row of parsed.rows) {
+    expect(lineOf(text, row.task)).toContain(row.state)
+    expect(row.branch).toBe(`work/${row.task}`)
+    expect(lineOf(text, row.task)).toContain(row.branch)
+  }
+  expect(lineOf(text, 'held')).toContain('alpha')
+  expect(lineOf(text, 'held')).toContain('waits on its base')
+  for (const problem of parsed.problems) {
+    expect(problem.reason).not.toBe('')
+    const line = text.split('\n').find(one => one.includes(problem.reason)) ?? ''
+    expect(line).toContain(problem.task)
+  }
+  for (const ruling of parsed.outstanding) {
+    expect(ruling.answerWith).toContain(ruling.key)
+    expect(text).toContain(ruling.answerWith)
+  }
 })
 
 // Requirement: A command answers the docket, as text for a person by default

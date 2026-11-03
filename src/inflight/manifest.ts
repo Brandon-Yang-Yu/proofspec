@@ -35,9 +35,8 @@ type BlockedRead =
  *  carries both its `task` and its `reason` — an entry that names a blocker without saying why,
  *  or argues a wait behind nobody, is refused naming the limb it stands without. The older
  *  single form, one `{task, reason}` written before `blocked` was a list, reads as a list of
- *  one so nothing on disk needs rewriting. An empty list is not half-shaped: it names nobody to
- *  wait for, which is what an absent field says, so it reads as absent and no consumer ever
- *  meets an empty `blocked`. */
+ *  one so nothing on disk needs rewriting. An empty list is refused too: a TASK with nothing to
+ *  wait for leaves the field out, so a list naming nobody is a hand-off nothing can trust. */
 function readBlocked(value: unknown): BlockedRead | undefined {
   if (value === undefined) return undefined
   const listed = Array.isArray(value) ? (value as readonly unknown[]) : [value]
@@ -47,7 +46,8 @@ function readBlocked(value: unknown): BlockedRead | undefined {
 
   const entries = reads.flatMap(read => (read.ok ? [read.entry] : []))
   const [first, ...rest] = entries
-  return first === undefined ? undefined : { ok: true, blocked: [first, ...rest] }
+  if (first === undefined) return { ok: false, reason: 'the MANIFEST carries a blocked that is an empty list' }
+  return { ok: true, blocked: [first, ...rest] }
 }
 
 type EntryRead = { readonly ok: true; readonly entry: BlockedBy } | { readonly ok: false; readonly reason: string }

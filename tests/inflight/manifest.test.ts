@@ -45,6 +45,30 @@ it('refuses a blocked entry missing its task, naming why, wherever it stands in 
   expect(!result.ok && result.reason).toContain('task')
   // Naming the missing limb means naming that one, not a generic refusal naming both limbs.
   expect(!result.ok && result.reason).not.toContain('reason')
+
+  // Every position counts: a reader checking only the last entry, or only a list, would pass above.
+  const firstAmongWhole = readManifest(
+    JSON.stringify({
+      intentRef: 'docs/x.md',
+      branch: 'work/a',
+      blocked: [{ reason: 'needs it too' }, { task: 'other', reason: 'needs it' }, { task: 'another', reason: 'also' }],
+    }),
+  )
+  const middleAmongWhole = readManifest(
+    JSON.stringify({
+      intentRef: 'docs/x.md',
+      branch: 'work/a',
+      blocked: [{ task: 'other', reason: 'needs it' }, { reason: 'needs it too' }, { task: 'another', reason: 'also' }],
+    }),
+  )
+  const singleForm = readManifest(
+    JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/a', blocked: { reason: 'needs it too' } }),
+  )
+  for (const refused of [firstAmongWhole, middleAmongWhole, singleForm]) {
+    expect(refused.ok).toBe(false)
+    expect(!refused.ok && refused.reason).toContain('task')
+    expect(!refused.ok && refused.reason).not.toContain('reason')
+  }
 })
 
 // Requirement: A MANIFEST that cannot stand is refused, naming why
@@ -65,22 +89,41 @@ it('refuses a blocked entry missing its reason, naming why, wherever it stands i
   expect(!result.ok && result.reason).toContain('reason')
   // Naming the missing limb means naming that one, not a generic refusal naming both limbs.
   expect(!result.ok && result.reason).not.toContain('task')
+
+  // Every position counts: a reader checking only the last entry, or only a list, would pass above.
+  const firstAmongWhole = readManifest(
+    JSON.stringify({
+      intentRef: 'docs/x.md',
+      branch: 'work/a',
+      blocked: [{ task: 'another' }, { task: 'other', reason: 'needs it' }, { task: 'third', reason: 'also' }],
+    }),
+  )
+  const middleAmongWhole = readManifest(
+    JSON.stringify({
+      intentRef: 'docs/x.md',
+      branch: 'work/a',
+      blocked: [{ task: 'other', reason: 'needs it' }, { task: 'another' }, { task: 'third', reason: 'also' }],
+    }),
+  )
+  const singleForm = readManifest(JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/a', blocked: { task: 'another' } }))
+  for (const refused of [firstAmongWhole, middleAmongWhole, singleForm]) {
+    expect(refused.ok).toBe(false)
+    expect(!refused.ok && refused.reason).toContain('reason')
+    expect(!refused.ok && refused.reason).not.toContain('task')
+  }
 })
 
 // Requirement: A MANIFEST that cannot stand is refused, naming why
-// Scenario: A `blocked` that is an empty list is not refused, and reads the same as an absent `blocked`
-// GIVEN a MANIFEST whose `blocked` is present as an empty list, and a second MANIFEST alike in every way but
-//       carrying no `blocked` at all
-// WHEN each MANIFEST is read
-// THEN neither is refused, and the two read as the same MANIFEST: one carrying no `blocked`, so nothing blocks
-//      the TASK
-it('reads a blocked that is an empty list the same as an absent blocked', () => {
-  const empty = readManifest(JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/a', blocked: [] }))
-  const absent = readManifest(JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/a' }))
+// Scenario: A `blocked` that is an empty list is refused, naming why
+// GIVEN a MANIFEST whose `blocked` is present as an empty list
+// WHEN the MANIFEST is read
+// THEN it is refused, naming the empty `blocked`
+it('refuses a blocked that is an empty list, naming why', () => {
+  const result = readManifest(JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/a', blocked: [] }))
 
-  expect(empty).toEqual({ ok: true, manifest: { intentRef: 'docs/x.md', branch: 'work/a' } })
-  expect(empty).toEqual(absent)
-  expect(empty.ok && 'blocked' in empty.manifest).toBe(false)
+  expect(result.ok).toBe(false)
+  expect(!result.ok && result.reason).toContain('blocked')
+  expect(!result.ok && result.reason).toContain('empty')
 })
 
 // Requirement: A MANIFEST that cannot stand is refused, naming why
@@ -104,9 +147,10 @@ it('reads a blocked in the older single form as a list of one entry', () => {
 // THEN it is not refused, and its `blocked` reads as those three entries, in the order written
 it('reads a blocked listing several whole entries, every entry in order', () => {
   const blocked = [
-    { task: 'first', reason: 'needs the first' },
-    { task: 'second', reason: 'needs the second' },
-    { task: 'third', reason: 'needs the third' },
+    // Deliberately not in name order, so a reader that sorts the list would be caught.
+    { task: 'zulu', reason: 'needs the first' },
+    { task: 'alpha', reason: 'needs the second' },
+    { task: 'mike', reason: 'needs the third' },
   ]
   const result = readManifest(JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/a', blocked }))
 

@@ -22,9 +22,10 @@ async function queueDirExists(root: string): Promise<boolean> {
   }
 }
 
+// Deliberately not in name order, so an implementation that sorts the list would be caught.
 const TWO_BLOCKERS = [
-  { task: 'earlier-task', reason: 'waits behind its landing' },
   { task: 'other-task', reason: 'rewrites the same spec' },
+  { task: 'earlier-task', reason: 'waits behind its landing' },
 ] as const
 
 /** The JSON Schema a tool's input is declared under, as the pi extension offers that tool to a
@@ -264,8 +265,8 @@ it('maps a call with a blocked list onto a MANIFEST whose blocked is exactly tha
     intentRef: 'docs/x.md',
     branch: 'work/a-real-task',
     blocked: [
-      { task: 'earlier-task', reason: 'waits behind its landing' },
       { task: 'other-task', reason: 'rewrites the same spec' },
+      { task: 'earlier-task', reason: 'waits behind its landing' },
     ],
   })
 })
@@ -360,8 +361,8 @@ it('enqueues a fresh TASK with its given blocked recorded exactly', async () => 
     intentRef: 'docs/x.md',
     branch: 'work/a-real-task',
     blocked: [
-      { task: 'earlier-task', reason: 'waits behind its landing' },
       { task: 'other-task', reason: 'rewrites the same spec' },
+      { task: 'earlier-task', reason: 'waits behind its landing' },
     ],
   })
 })
@@ -406,7 +407,7 @@ it('refuses a TASK name already in the queue, leaving its entry untouched', asyn
 
   const result = await runEnqueueTask(repo.root, attempted, {})
 
-  expect(result).toEqual({ ok: false, reason: expect.stringContaining('a-real-task') })
+  expect(result).toEqual({ ok: false, reason: expect.stringMatching(/a-real-task.*already in the queue/) })
   expect(await manifestOf(repo.root, 'a-real-task')).toEqual({
     intentRef: 'docs/x.md',
     branch: 'work/a-real-task',

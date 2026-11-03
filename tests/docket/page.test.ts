@@ -611,6 +611,9 @@ it('renders every queue entry its own row, however its blocked names another', a
   // No entry hides behind another's row: each row carries its own phase word, the blocked
   // TASK's as much as its blocker's.
   expect((rowsHtml.match(/<span class="phase">/g) ?? []).length).toBe(3)
+  expect(cellsOf(rowOf(rowsHtml, 'anchored'))[1]).toContain('plan')
+  expect(cellsOf(rowOf(rowsHtml, 'loose'))[1]).toContain('plan')
+  expect(cellsOf(rowOf(rowsHtml, 'tethered'))[1]).toContain('build-green')
 })
 
 // Requirement: The rendered page gives every queue entry its own row
@@ -757,6 +760,7 @@ it('stands TASKs that are not held before TASKs that are held, in name order wit
   }
   const freeHtml = (await renderPageWith(free)).elements.get('rows')?.innerHTML ?? ''
   expect(freeHtml).not.toContain('<tr class="group">')
+  expect(shippedMarkup(free)).not.toContain('<tr class="group">')
 })
 
 // Requirement: The rendered page gives every queue entry its own row
@@ -771,6 +775,8 @@ it('keeps a merged entry still on the queue its own row, shown muted', async () 
         state: 'merged',
         phase: 'scout',
         round: 1,
+        heartbeatAgeSeconds: 40,
+        session: { listed: true, attach: 'tmux -L proofspec attach-session -t done-one' },
         phaseAgeSeconds: 20_000,
         phaseHistory: [{ phase: 'scout', round: 1, since: READ_AT - 20_000_000 }],
         phaseAccount: [{ word: 'scout', totalSeconds: 20_000, roundsReached: 1, live: true }],
@@ -796,8 +802,9 @@ it('keeps a merged entry still on the queue its own row, shown muted', async () 
   expect(doneCells[2]).toBe('1')
   expect(doneCells[3]).toContain('work/done-one')
   expect(doneCells[4]).toContain('5h 33m 20s')
-  expect(doneCells[5]).toContain('no heartbeat')
-  expect(doneCells[6]).toContain('no session')
+  // Facts the row really holds, so blanking them on a merged row could not pass as an absence.
+  expect(doneCells[5]).toBe('40s')
+  expect(doneCells[6]).toContain('tmux -L proofspec attach-session -t done-one')
   expect(doneCells.at(-1)).toContain('scout 5h 33m 20s')
   expect(doneCells).toHaveLength(8)
   // The standing rows answer it open and unbadged — the muting and the badge are the
@@ -809,9 +816,33 @@ it('keeps a merged entry still on the queue its own row, shown muted', async () 
   expect(branchCellOf(rowsHtml, 'unlatched')).toBe('work/unlatched')
   expect((rowsHtml.match(/<tr class="muted">/g) ?? []).length).toBe(1)
   expect((rowsHtml.match(/<span class="landed">landed<\/span>/g) ?? []).length).toBe(1)
+  // Until a pass prunes its entry: the same answer without the entry leaves no row and no
+  // badge behind, and the row it released still stands, naming no blocker.
+  const pruned: Docket = { ...withMerged, rows: withMerged.rows.filter(row => row.task !== 'done-one') }
+  const prunedHtml = (await renderPageWith(pruned)).elements.get('rows')?.innerHTML ?? ''
+  expect(prunedHtml).not.toContain('done-one')
+  expect(prunedHtml).not.toContain('landed')
+  expect(prunedHtml).toContain('<tr><td>unlatched</td>')
   // The shipped half pins the same spelling — the muting and the badge are content the
   // server answers, not something the script adds.
   expect(shippedMarkup(withMerged)).toContain('<tr class="muted"><td>done-one <span class="landed">landed</span></td>')
+  // And its facts on the shipped half, each in its own cell, since the two renderers are separate code.
+  const shippedRows = shippedInner(shippedMarkup(withMerged), 'rows', 'tbody')
+  // No other shipped row gains the muting or the badge, and the released row names no blocker.
+  expect((shippedRows.match(/<tr class="muted">/g) ?? []).length).toBe(1)
+  expect((shippedRows.match(/<span class="landed">landed<\/span>/g) ?? []).length).toBe(1)
+  expect(shippedRows).toContain('<tr><td>standing</td>')
+  expect(shippedRows).toContain('<tr><td>unlatched</td>')
+  expect(rowOf(shippedRows, 'unlatched')).not.toContain('done-one')
+  const shippedDone = cellsOf(rowOf(shippedRows, 'done-one'))
+  expect(shippedDone[1]).toContain('scout')
+  expect(shippedDone[2]).toBe('1')
+  expect(shippedDone[3]).toContain('work/done-one')
+  expect(shippedDone[4]).toContain('5h 33m 20s')
+  expect(shippedDone[5]).toBe('40s')
+  expect(shippedDone[6]).toContain('tmux -L proofspec attach-session -t done-one')
+  expect(shippedDone.at(-1)).toContain('scout 5h 33m 20s')
+  expect(shippedDone).toHaveLength(8)
 })
 
 // Requirement: The rendered page gives every queue entry its own row
@@ -836,18 +867,40 @@ it('shows no fraction and no disclosure', async () => {
   // — in the markup the server ships no less than in the rows the script renders.
   expect(first).not.toContain('<details')
   expect(first).not.toContain('<summary')
-  expect(first).not.toMatch(/[0-9]+\/[0-9]+/)
+  expect(holdsFraction(first)).toBe(false)
   expect(shippedMarkup(linked)).not.toContain('<details')
   expect(shippedMarkup(linked)).not.toContain('<summary')
-  expect(shippedMarkup(linked)).not.toMatch(/[0-9]+\/[0-9]+/)
+  expect(holdsFraction(shippedMarkup(linked))).toBe(false)
   // The other sections the script renders are "anywhere" too: the completed archive, the
   // problems, and the rulings each hold no fraction either.
   for (const section of ['archive-rows', 'problems', 'rulings']) {
-    expect(page.innerHtmlOf(section)).not.toMatch(/[0-9]+\/[0-9]+/)
+    expect(holdsFraction(page.innerHtmlOf(section))).toBe(false)
   }
+  // A page whose answer really holds a problem and a ruling, so those sections have content
+  // to hold a fraction or a disclosure at all.
+  const full = await renderPageWith(ANSWER)
+  for (const section of ['rows', 'archive-rows', 'problems', 'rulings']) {
+    const html = full.innerHtmlOf(section)
+    expect(html).not.toBe('')
+    expect(html).not.toContain('<details')
+    expect(html).not.toContain('<summary')
+    expect(holdsFraction(html)).toBe(false)
+  }
+  // The shipped half of that same full answer: filled rows, accounts, problems and rulings.
+  const fullShipped = shippedMarkup(ANSWER)
+  for (const id of ['rows', 'archive-rows']) {
+    const html = shippedInner(fullShipped, id, 'tbody')
+    expect(html).not.toBe('')
+    expect(html).not.toContain('<details')
+    expect(html).not.toContain('<summary')
+    expect(holdsFraction(html)).toBe(false)
+  }
+  expect(fullShipped).not.toContain('<details')
+  expect(fullShipped).not.toContain('<summary')
+  expect(holdsFraction(fullShipped)).toBe(false)
 
   // The refresh carries nothing a disclosure would have owned: the rows re-render through
-  // text and visibility writes alone — no open flag, no focus, nothing else to carry.
+  // text and visibility writes alone — no open flag, no other property written.
   page.renewals[0]!()
   await page.flush()
   expect(page.elements.get('rows')?.innerHTML).toBe(first)
@@ -865,6 +918,14 @@ it('shows no fraction and no disclosure', async () => {
     'rulings.hidden',
     'rulings.innerHTML',
   ])
+  // A refresh answering something new really does re-render, through those same writes alone.
+  const before = page.elementWrites.size
+  page.setAnswer({ ...linked, rows: linked.rows.map(row => ({ ...row, branch: 'work/renamed' })) })
+  page.renewals[0]!()
+  await page.flush()
+  expect(page.elements.get('rows')?.innerHTML).toContain('work/renamed')
+  expect(page.elements.get('rows')?.innerHTML).not.toBe(first)
+  expect(page.elementWrites.size).toBe(before)
 })
 
 // Requirement: The docket answers on a page
@@ -890,6 +951,22 @@ it("renders the branch only when it differs from the TASK's name", async () => {
   expect(rowsHtml).toContain('<td>plain</td><td><span class="phase">plan</span></td><td>1</td><td></td>')
   expect(rowsHtml).not.toContain('<td>plain </td>')
 })
+
+/** Whether a page shows a number over a number in the plain spellings a renderer would write:
+ *  a slash (spaced, split across tags, or in an attribute), `&#47;`, `&sol;`, U+2044, the word
+ *  `of`, a vulgar-fraction character, or a progress or meter element. Not an exhaustive list of
+ *  every way to spell one. The script and styles are code, not what a person reads, and are
+ *  left out. */
+function holdsFraction(html: string): boolean {
+  const shown = html.replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/g, '')
+  const spelled = (text: string): string => text.replace(/&#47;|&#x2f;|&sol;|\u2044/gi, '/')
+  const fraction = /[0-9]+\s*(?:\/|of)\s*[0-9]+/
+  return (
+    fraction.test(spelled(shown))
+    || fraction.test(spelled(shown.replace(/<[^>]*>/g, '')))
+    || /[\u00bc-\u00be\u2150-\u215e]|<progress|<meter/.test(shown)
+  )
+}
 
 /** One TASK's own row, from its open tag to its closing one — so what a test reads of it
  *  belongs to that TASK alone, never to a neighbour that names it. */

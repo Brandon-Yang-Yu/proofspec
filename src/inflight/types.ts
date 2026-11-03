@@ -6,9 +6,8 @@
 
 /** The JSON hand-off a TASK's own worktree carries. `blocked` is present only when the TASK
  *  waits behind other TASKs: one entry per TASK it waits for, each with the reason its MANIFEST
- *  argues for that wait. It is never an empty list here: a list naming nobody says what an
- *  absent field already says, so `readManifest` reads one on disk as absent. Absent, nothing
- *  holds the TASK back. */
+ *  argues for that wait. It is never an empty list: `readManifest` refuses one, because a TASK
+ *  with nothing to wait for leaves the field out. Absent, nothing holds the TASK back. */
 export type Manifest = {
   readonly intentRef: string
   readonly branch: string

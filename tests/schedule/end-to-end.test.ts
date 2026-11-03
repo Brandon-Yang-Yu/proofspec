@@ -332,6 +332,7 @@ it('prunes a merged TASK nothing still names from the queue directory', async ()
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
   await enterTask(repo, 'a', { edit: 'specs/cli.md' })
   await repo.write('.proofspec/dispatch/a/state', 'merged')
+  const manifest = await readFile(join(repo.root, '.proofspec', 'dispatch', 'a', 'MANIFEST'), 'utf8')
 
   const plan = planOf(await schedule({ cwd: repo.root, schedule: fakeActions() }))
 
@@ -340,7 +341,9 @@ it('prunes a merged TASK nothing still names from the queue directory', async ()
   expect(remaining).not.toContain('a')
   await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'a', 'MANIFEST'), 'utf8')).rejects.toThrow()
   await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'a', 'state'), 'utf8')).rejects.toThrow()
-  await expect(access(join(repo.root, '.proofspec', 'archive', 'a'))).resolves.toBeUndefined()
+  // The entry stands in the archive with its own contents, not as an empty directory.
+  await expect(readFile(join(repo.root, '.proofspec', 'archive', 'a', 'MANIFEST'), 'utf8')).resolves.toBe(manifest)
+  await expect(readFile(join(repo.root, '.proofspec', 'archive', 'a', 'state'), 'utf8')).resolves.toBe('merged')
 })
 
 // Requirement: A merged TASK's queue entry is pruned once nothing still names it
