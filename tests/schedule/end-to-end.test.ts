@@ -143,7 +143,7 @@ it('reclaims a stale LEASE exactly once when two passes race to reclaim it', asy
   expect([...planOf(first).started, ...planOf(second).started]).toEqual(['a'])
 })
 
-// Requirement: A TASK held on another is released once the held-on TASK is no longer live
+// Requirement: A TASK is held while any TASK it names is still live
 // Scenario: A TASK held on a still in-flight TASK is not dispatched
 // GIVEN a queued TASK whose `blocked` names another TASK that is itself still in flight
 // WHEN a scheduling pass runs
@@ -161,7 +161,7 @@ it('does not dispatch a TASK held on a TASK that is still live', async () => {
   expect(plan.started).not.toContain('b')
 })
 
-// Requirement: A TASK held on another is released once the held-on TASK is no longer live
+// Requirement: A TASK is held while any TASK it names is still live
 // Scenario: A TASK held on a TASK that has since merged is dispatched
 // GIVEN a queued TASK whose `blocked` names a TASK whose own state has reached merged
 // WHEN a scheduling pass runs
@@ -332,6 +332,7 @@ it('prunes a merged TASK nothing still names from the queue directory', async ()
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
   await enterTask(repo, 'a', { edit: 'specs/cli.md' })
   await repo.write('.proofspec/dispatch/a/state', 'merged')
+  const manifest = await readFile(join(repo.root, '.proofspec', 'dispatch', 'a', 'MANIFEST'), 'utf8')
 
   const plan = planOf(await schedule({ cwd: repo.root, schedule: fakeActions() }))
 
@@ -340,7 +341,9 @@ it('prunes a merged TASK nothing still names from the queue directory', async ()
   expect(remaining).not.toContain('a')
   await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'a', 'MANIFEST'), 'utf8')).rejects.toThrow()
   await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'a', 'state'), 'utf8')).rejects.toThrow()
-  await expect(access(join(repo.root, '.proofspec', 'archive', 'a'))).resolves.toBeUndefined()
+  // The entry stands in the archive with its own contents, not as an empty directory.
+  await expect(readFile(join(repo.root, '.proofspec', 'archive', 'a', 'MANIFEST'), 'utf8')).resolves.toBe(manifest)
+  await expect(readFile(join(repo.root, '.proofspec', 'archive', 'a', 'state'), 'utf8')).resolves.toBe('merged')
 })
 
 // Requirement: A merged TASK's queue entry is pruned once nothing still names it
@@ -355,7 +358,7 @@ it('moves the pruned entry whole into the archive, exactly as it stood', async (
   const files = {
     LEASE: '2026-09-21T09:00:00.000Z',
     INTENT: 'the intent of a',
-    acceptance: 'the acceptance run of a',
+    'acceptance.md': 'the acceptance run of a',
     heartbeat: '2026-09-21T09:05:00.000Z',
     phase: JSON.stringify({ phase: 'merge', round: 1, since: 1_789_950_000_000 }),
     'phase-history': `${JSON.stringify({ phase: 'build-green', round: 1, since: 1_789_940_000_000 })}\n${JSON.stringify({ phase: 'merge', round: 1, since: 1_789_950_000_000 })}\n`,
@@ -742,12 +745,18 @@ it('cannot run a pass with a ready TASK and no countSessions action', async () =
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
   await enterTask(repo, 'a', { edit: 'specs/cli.md' })
 
+  // Every other action given, so the refusal can only be pinned on the missing countSessions.
   const outcome = await schedule({
     cwd: repo.root,
-    schedule: { startSession: async () => {}, judge: async () => ({ kind: 'resolved' }) },
+    schedule: {
+      startSession: async () => {},
+      judge: async () => ({ kind: 'resolved' }),
+      notifyHuman: async () => {},
+    },
   })
 
   expect(outcome.kind).toBe('cannot-run')
+  expect(outcome).toEqual({ kind: 'cannot-run', reason: expect.stringContaining('countSessions') })
 })
 
 // Requirement: A scheduling pass is triggered by events, not a resident process or a timer

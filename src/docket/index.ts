@@ -1,5 +1,5 @@
 export { docketView, outstandingRulings, relationshipFromKey, archiveView } from './view.ts'
-export { docketPage, PAGE_REFRESH_MILLISECONDS } from './page.ts'
+export { docketPage, PAGE_REFRESH_MILLISECONDS, waitingOn } from './page.ts'
 export type { PhaseHistoryEntry } from '../cli/queue.ts'
 export type {
   ArchiveEntryRead,

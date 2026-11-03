@@ -1,6 +1,6 @@
 // Capability: handoff
 
-import { readdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile } from 'node:fs/promises'
 import type { Dirent } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -84,6 +84,8 @@ it('answers a rewritten requirement, naming the TASK and its branch', async () =
 // THEN it answers no TASK, not a refusal
 it('answers no TASK for an empty queue, rather than a refusal', async () => {
   const repo = await makeGitRepo({ 'specs/cli.md': CLI_SPEC })
+  // The queue directory stands, empty — the GIVEN is an empty queue, not an absent one.
+  await mkdir(join(repo.root, '.proofspec', 'dispatch'), { recursive: true })
 
   const result = await runCensusInFlight(repo.root)
 

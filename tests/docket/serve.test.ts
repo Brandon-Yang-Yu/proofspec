@@ -227,7 +227,7 @@ const SETTLED_AT = new Date('2025-01-01T10:30:00.000Z')
 
 /** An archived entry as the prune leaves one, with both write times pinned by hand and —
  *  when the TASK kept one — a phase history standing in its entry beside them. */
-async function writeArchived(root: string, task: string, options: { readonly enqueuedAt: Date; readonly settledAt: Date; readonly history?: readonly { readonly phase: string; readonly round: number; readonly since: number }[]; readonly blocked?: { readonly task: string; readonly reason: string } }): Promise<void> {
+async function writeArchived(root: string, task: string, options: { readonly enqueuedAt: Date; readonly settledAt: Date; readonly history?: readonly { readonly phase: string; readonly round: number; readonly since: number }[]; readonly blocked?: readonly { readonly task: string; readonly reason: string }[] }): Promise<void> {
   const dir = join(root, '.proofspec', 'archive', task)
   await mkdir(dir, { recursive: true })
   const manifest = options.blocked === undefined
@@ -242,7 +242,7 @@ async function writeArchived(root: string, task: string, options: { readonly enq
   await utimes(join(dir, 'state'), options.settledAt, options.settledAt)
 }
 
-async function archiveAnswer(port: number): Promise<{ records: { task: string; branch: string; blocked?: { task: string; reason: string }; enqueuedAt: string; settledAt: string; livedSeconds: number; phaseHistory: StandingJson[] | null; phaseAccount: AccountEntryJson[] | null }[] }> {
+async function archiveAnswer(port: number): Promise<{ records: { task: string; branch: string; blocked?: { task: string; reason: string }[]; enqueuedAt: string; settledAt: string; livedSeconds: number; phaseHistory: StandingJson[] | null; phaseAccount: AccountEntryJson[] | null }[] }> {
   return JSON.parse(await get('/archive', port))
 }
 
@@ -253,7 +253,7 @@ async function archiveAnswer(port: number): Promise<{ records: { task: string; b
 // THEN it carries exactly one record for it — the TASK's name, the branch and `blocked` its MANIFEST records, the two moments and the duration read from its own files' write times, and its phase history and account both absent, the TASK having kept none
 it('answers one record per archived TASK with its own files\' facts', async () => {
   const { repo, served } = await serveOver({})
-  await writeArchived(repo.root, 'first', { enqueuedAt: ENQUEUED_AT, settledAt: SETTLED_AT, blocked: { task: 'second', reason: 'stacked on it' } })
+  await writeArchived(repo.root, 'first', { enqueuedAt: ENQUEUED_AT, settledAt: SETTLED_AT, blocked: [{ task: 'second', reason: 'stacked on it' }] })
 
   const answer = await archiveAnswer(served.port)
 
@@ -261,7 +261,7 @@ it('answers one record per archived TASK with its own files\' facts', async () =
     {
       task: 'first',
       branch: 'work/first',
-      blocked: { task: 'second', reason: 'stacked on it' },
+      blocked: [{ task: 'second', reason: 'stacked on it' }],
       enqueuedAt: ENQUEUED_AT.toISOString(),
       settledAt: SETTLED_AT.toISOString(),
       livedSeconds: 90 * 60,

@@ -3,7 +3,8 @@
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
-import { manifestFrom, runEnqueueTask } from '../../src/handoff/extension.ts'
+import type { ExtensionAPI } from '@earendil-works/pi-coding-agent'
+import handoffExtension, { manifestFrom, runEnqueueTask } from '../../src/handoff/extension.ts'
 import type { EnqueueTaskInput } from '../../src/handoff/extension.ts'
 import { cleanupRepos, enterTask, makeGitRepo, makeRepo } from '../cli/support.ts'
 import type { ScheduleActions } from '../../src/schedule/index.ts'
@@ -19,6 +20,32 @@ async function queueDirExists(root: string): Promise<boolean> {
   } catch {
     return false
   }
+}
+
+// Deliberately not in name order, so an implementation that sorts the list would be caught.
+const TWO_BLOCKERS = [
+  { task: 'other-task', reason: 'rewrites the same spec' },
+  { task: 'earlier-task', reason: 'waits behind its landing' },
+] as const
+
+/** The JSON Schema a tool's input is declared under, as the pi extension offers that tool to a
+ *  calling agent: registered against a fake `ExtensionAPI` that only records each tool. */
+type DeclaredParameters = {
+  readonly properties: Readonly<Record<string, unknown>>
+  readonly required: readonly string[]
+}
+
+function offeredParameters(toolName: string): DeclaredParameters {
+  const declared = new Map<string, DeclaredParameters>()
+  const pi = {
+    registerTool: (tool: { readonly name: string; readonly parameters: DeclaredParameters }): void => {
+      declared.set(tool.name, tool.parameters)
+    },
+  }
+  handoffExtension(pi as unknown as ExtensionAPI)
+  const parameters = declared.get(toolName)
+  if (parameters === undefined) throw new Error(`the handoff extension offers no ${toolName} tool`)
+  return parameters
 }
 
 async function stateOf(root: string, task: string): Promise<string> {
@@ -192,6 +219,26 @@ it('still reports the TASK as queued even when its triggered pass could not run'
   expect(await stateOf(repo.root, 'a-real-task')).toBe('queued')
 })
 
+// Requirement: A successful enqueue immediately triggers a scheduling pass
+// Scenario: An enqueue refused for an empty blocked list never triggers a scheduling pass
+// GIVEN a queue holding a TASK queued and ready to dispatch, and a call for a new TASK whose blocked is an empty list
+// WHEN enqueue_task is called
+// THEN it is refused, and no scheduling pass runs: no session is started and the ready TASK is still queued
+it('never runs a scheduling pass when the enqueue is refused for an empty blocked list', async () => {
+  const repo = await makeGitRepo({ 'specs/b.md': '# b\n' })
+  await repo.git(['branch', 'work/a-real-task'])
+  await enterTask(repo, 'other', { edit: 'specs/b.md' })
+  const started: string[] = []
+  // Wired to dispatch, so a pass that wrongly ran would start the ready TASK and show it here.
+  const actions: ScheduleActions = { startSession: async task => { started.push(task) }, countSessions: async () => 0 }
+
+  const result = await runEnqueueTask(repo.root, { ...VALID_INPUT, blocked: [] }, actions)
+
+  expect(result.ok).toBe(false)
+  expect(started).toEqual([])
+  expect(await stateOf(repo.root, 'other')).toBe('queued')
+})
+
 // Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
 // Scenario: A call with no blocked maps to a MANIFEST carrying no blocked field at all
 // GIVEN the call with blocked omitted
@@ -205,19 +252,79 @@ it('maps a call with no blocked onto a MANIFEST carrying no blocked field at all
 })
 
 // Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
-// Scenario: A call with a blocked naming another TASK and a reason maps to a MANIFEST whose blocked is exactly {task, reason}
-// GIVEN the call with a blocked naming another TASK and a reason
-// WHEN manifestFrom maps it
-// THEN the MANIFEST carries blocked {task, reason} exactly, and nothing else beside it
-it('maps a call with a blocked onto a MANIFEST whose blocked is exactly {task, reason}', () => {
-  const input: EnqueueTaskInput = { ...VALID_INPUT, blocked: { task: 'earlier-task', reason: 'waits behind its landing' } }
+// Scenario: A call with a blocked list maps to a MANIFEST whose blocked is exactly that list, entry for entry
+// GIVEN a call whose blocked lists two entries, each naming another TASK with a reason of its own
+// WHEN the call is mapped onto a MANIFEST
+// THEN the MANIFEST's blocked is exactly those two entries, in the order given, each with its own task and reason, and the MANIFEST holds nothing beside intentRef, branch, and blocked
+it('maps a call with a blocked list onto a MANIFEST whose blocked is exactly that list, entry for entry', () => {
+  const input: EnqueueTaskInput = { ...VALID_INPUT, blocked: TWO_BLOCKERS }
 
   const manifest = manifestFrom(input)
 
   expect(manifest).toEqual({
     intentRef: 'docs/x.md',
     branch: 'work/a-real-task',
-    blocked: { task: 'earlier-task', reason: 'waits behind its landing' },
+    blocked: [
+      { task: 'other-task', reason: 'rewrites the same spec' },
+      { task: 'earlier-task', reason: 'waits behind its landing' },
+    ],
+  })
+})
+
+// Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
+// Scenario: A call whose blocked is an empty list is refused, naming why, and writes nothing
+// GIVEN a TASK name the queue does not hold, and a call for it whose blocked is an empty list
+// WHEN enqueue_task is called
+// THEN it answers a refusal as a value naming the empty blocked list, never a thrown error, and no queue entry exists for that TASK name
+it('refuses a call whose blocked is an empty list, naming why, and writes nothing', async () => {
+  const repo = await makeRepo({})
+
+  const result = await runEnqueueTask(repo.root, { ...VALID_INPUT, blocked: [] }, {})
+
+  expect(result.ok).toBe(false)
+  const reason = result.ok ? '' : result.reason
+  expect(reason).toContain('blocked')
+  expect(reason).toContain('empty')
+  await expect(access(join(repo.root, '.proofspec', 'dispatch', 'a-real-task'))).rejects.toThrow()
+})
+
+// Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
+// Scenario: An empty blocked list is refused before the queue is consulted, even for a name already in the queue
+// GIVEN a TASK already in the queue, and a second call for the same name whose blocked is an empty list
+// WHEN enqueue_task is called again
+// THEN the refusal names the empty blocked list, not the name collision, and the existing entry is unchanged
+it('refuses an empty blocked list before the queue is consulted, even for a name already in the queue', async () => {
+  const repo = await makeRepo({})
+  await runEnqueueTask(repo.root, VALID_INPUT, {})
+  const attempted: EnqueueTaskInput = { ...VALID_INPUT, intentRef: 'docs/y.md', blocked: [] }
+
+  const result = await runEnqueueTask(repo.root, attempted, {})
+
+  expect(result.ok).toBe(false)
+  const reason = result.ok ? '' : result.reason
+  expect(reason).toContain('blocked')
+  expect(reason).toContain('empty')
+  expect(reason).not.toContain('already in the queue')
+  expect(await manifestOf(repo.root, 'a-real-task')).toEqual({ intentRef: 'docs/x.md', branch: 'work/a-real-task' })
+  expect(await stateOf(repo.root, 'a-real-task')).toBe('queued')
+})
+
+// Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
+// Scenario: The enqueue_task tool declares blocked as an optional list of entries, each a task and a reason
+// GIVEN the enqueue_task tool as it is offered to a caller
+// WHEN its declared input is read
+// THEN blocked is optional, and is declared as a list whose every entry carries a task and a reason
+it('declares blocked as an optional list of entries, each a task and a reason', () => {
+  const parameters = offeredParameters('enqueue_task')
+
+  expect(parameters.required).not.toContain('blocked')
+  expect(parameters.properties.blocked).toMatchObject({
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: { task: { type: 'string' }, reason: { type: 'string' } },
+      required: expect.arrayContaining(['task', 'reason']),
+    },
   })
 })
 
@@ -240,12 +347,12 @@ it('enqueues a fresh TASK with no blocked and state queued', async () => {
 
 // Requirement: enqueue_task answers enqueue()'s own result faithfully, without throwing
 // Scenario: A TASK not already in the queue is enqueued with the given blocked recorded exactly
-// GIVEN a TASK name not already in the queue, with a blocked naming another TASK and a reason
+// GIVEN a TASK name not already in the queue, with a blocked listing two entries, each naming another TASK with a reason of its own
 // WHEN enqueue_task is called
-// THEN the queue entry's MANIFEST records that blocked exactly
+// THEN the queue entry's MANIFEST records that list exactly, entry for entry and in the order given
 it('enqueues a fresh TASK with its given blocked recorded exactly', async () => {
   const repo = await makeRepo({})
-  const input: EnqueueTaskInput = { ...VALID_INPUT, blocked: { task: 'earlier-task', reason: 'waits behind its landing' } }
+  const input: EnqueueTaskInput = { ...VALID_INPUT, blocked: TWO_BLOCKERS }
 
   const result = await runEnqueueTask(repo.root, input, {})
 
@@ -253,7 +360,10 @@ it('enqueues a fresh TASK with its given blocked recorded exactly', async () => 
   expect(await manifestOf(repo.root, 'a-real-task')).toEqual({
     intentRef: 'docs/x.md',
     branch: 'work/a-real-task',
-    blocked: { task: 'earlier-task', reason: 'waits behind its landing' },
+    blocked: [
+      { task: 'other-task', reason: 'rewrites the same spec' },
+      { task: 'earlier-task', reason: 'waits behind its landing' },
+    ],
   })
 })
 
@@ -277,7 +387,10 @@ it('refuses a TASK name an archived entry already holds, naming the archive, lea
   const result = await runEnqueueTask(repo.root, VALID_INPUT, refusing)
 
   expect(result).toEqual({ ok: false, reason: expect.stringContaining('archive') })
-  await expect(readFile(join(repo.root, '.proofspec', 'archive', 'a-real-task', 'MANIFEST'), 'utf8')).resolves.toContain('docs/old.md')
+  await expect(readFile(join(repo.root, '.proofspec', 'archive', 'a-real-task', 'MANIFEST'), 'utf8')).resolves.toBe(
+    JSON.stringify({ intentRef: 'docs/old.md', branch: 'work/a-real-task' }),
+  )
+  await expect(readFile(join(repo.root, '.proofspec', 'archive', 'a-real-task', 'state'), 'utf8')).resolves.toBe('merged')
   await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'other', 'state'), 'utf8')).resolves.toBe('queued')
   await expect(access(join(repo.root, '.proofspec', 'dispatch', 'a-real-task'))).rejects.toThrow()
 })
@@ -294,7 +407,7 @@ it('refuses a TASK name already in the queue, leaving its entry untouched', asyn
 
   const result = await runEnqueueTask(repo.root, attempted, {})
 
-  expect(result).toEqual({ ok: false, reason: expect.stringContaining('a-real-task') })
+  expect(result).toEqual({ ok: false, reason: expect.stringMatching(/a-real-task.*already in the queue/) })
   expect(await manifestOf(repo.root, 'a-real-task')).toEqual({
     intentRef: 'docs/x.md',
     branch: 'work/a-real-task',

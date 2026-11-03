@@ -184,11 +184,26 @@ it('carries the branch and blocked exactly as each MANIFEST records them', async
   const { outcome } = await docketOver({
     ...queueEntry('free'),
     ...queueEntry('waiting', { manifest: JSON.stringify({ intentRef: 'docs/y.md', branch: 'work/waiting', blocked: { task: 'free', reason: 'it builds on that work' } }) }),
+    // The list form a MANIFEST now records, two entries deep, so "exactly" covers count and order.
+    ...queueEntry('stacked', {
+      manifest: JSON.stringify({
+        intentRef: 'docs/z.md',
+        branch: 'work/stacked',
+        blocked: [
+          { task: 'waiting', reason: 'it lands after that work' },
+          { task: 'free', reason: 'it rewrites the same spec' },
+        ],
+      }),
+    }),
   })
 
   expect(reportOf(outcome).rows.map(row => [row.branch, row.blocked])).toEqual([
     ['work/free', undefined],
-    ['work/waiting', { task: 'free', reason: 'it builds on that work' }],
+    ['work/stacked', [
+      { task: 'waiting', reason: 'it lands after that work' },
+      { task: 'free', reason: 'it rewrites the same spec' },
+    ]],
+    ['work/waiting', [{ task: 'free', reason: 'it builds on that work' }]],
   ])
 })
 
@@ -508,6 +523,11 @@ it('exits its ok code whatever it finds', async () => {
   })
 
   expect(exitCodeOf(outcome)).toBe(0)
+  // The ok code is only worth proving if the answer really did hold all three facts.
+  const report = reportOf(outcome)
+  expect(report.problems.map(problem => problem.task)).toEqual(['broken'])
+  expect(report.rows.map(row => [row.task, row.state])).toEqual([['odd', 'hibernating']])
+  expect(report.outstanding.map(ruling => ruling.key)).toEqual(['capability:cli:broken,odd'])
 })
 
 // Requirement: The page answers the archive of completed TASKs

@@ -57,7 +57,7 @@ it('never reclaims a LEASE once the TASK has advanced to building, however long 
   expect(leaseDecision({ existing: { takenAt: daysPastGrace }, word: 'building', now: NOW })).toEqual({ kind: 'blocked' })
 })
 
-// Requirement: A TASK held on another is released once the held-on TASK is no longer live
+// Requirement: A TASK is held while any TASK it names is still live
 // Scenario: A held TASK is never ready to dispatch, however queued its own word is
 // GIVEN a queued TASK that is held on another TASK
 // WHEN a scheduling pass decides which TASK are ready

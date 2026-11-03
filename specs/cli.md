@@ -412,12 +412,18 @@ sub-verb parser would be built for choices the capability does not make.
 
 The CLI SHALL provide a `docket` command that answers the docket view — one row per TASK in
 the conventional queue directory, and the relationships raised but not yet ruled — as text
-by default and as JSON on request, and SHALL exit its ok code whatever it finds.
+by default and as JSON on request, and SHALL exit its ok code whatever it finds. A text row
+SHALL name each TASK it still waits for by the same rule the rendered page keeps
+(`specs/docket.md`): each TASK its `blocked` names that is still on the queue and not
+`merged`. A TASK its `blocked` names that has merged, or that the queue holds no record
+of, SHALL NOT be named.
 
 The default form follows the reader, and a person at a terminal watching several TASKs run
 is this command's reader. The JSON form carries the same content.
 
 <!-- scenarios: generated -->
+- "A text row names each TASK it still waits for, and none that has merged or that the queue holds no record of" → tests/cli/docket.test.ts
+- "A text row whose every blocker has merged or is unrecorded names no blocker" → tests/cli/docket.test.ts
 - "The docket command answers as JSON on request, carrying the same content" → tests/cli/docket.test.ts
 - "The docket command answers as text for a person by default" → tests/cli/docket.test.ts
 - "The docket command exits its ok code whatever it finds" → tests/cli/docket.test.ts

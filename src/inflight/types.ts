@@ -5,12 +5,13 @@
  */
 
 /** The JSON hand-off a TASK's own worktree carries. `blocked` is present only when the TASK
- *  waits behind another: the TASK it waits for, and the reason its MANIFEST argues for the
- *  wait. Absent, the TASK's branch is cut from the BASE_BRANCH like any other. */
+ *  waits behind other TASKs: one entry per TASK it waits for, each with the reason its MANIFEST
+ *  argues for that wait. It is never an empty list: `readManifest` refuses one, because a TASK
+ *  with nothing to wait for leaves the field out. Absent, nothing holds the TASK back. */
 export type Manifest = {
   readonly intentRef: string
   readonly branch: string
-  readonly blocked?: { readonly task: string; readonly reason: string }
+  readonly blocked?: readonly [BlockedBy, ...BlockedBy[]]
 }
 
 /** A MANIFEST that stands, or the reason it does not. */
@@ -26,23 +27,23 @@ export type Node =
   | { readonly kind: 'capability'; readonly name: string }
   | { readonly kind: 'term'; readonly name: string }
 
-/** The TASK-to-TASK edge a `blocked` field records: which TASK this one waits behind, and
+/** One TASK-to-TASK edge a `blocked` entry records: which TASK this one waits behind, and
  *  the reason it waits. A manifest fact, verified in git by nobody. */
 export type BlockedBy = { readonly task: string; readonly reason: string }
 
 /**
- * One TASK as the graph answers it: its writes and reopened edges, its blockedBy edge when
- * its MANIFEST records one, and a problem when something about it did not hold. `problem`
- * rides beside the edges rather than replacing them, because a TASK whose branch reads fine
- * but whose `blocked` names a TASK the queue does not hold is still a TASK whose edges are
- * real.
+ * One TASK as the graph answers it: its writes and reopened edges, one blockedBy edge per
+ * entry its MANIFEST's `blocked` records, and one problem per thing about it that did not
+ * hold. `problems` ride beside the edges rather than replacing them, because a TASK whose
+ * branch reads fine but whose `blocked` names TASKs the queue does not hold is still a TASK
+ * whose edges are real.
  */
 export type TaskEntry = {
   readonly task: string
   readonly writes: readonly Node[]
   readonly reopened: readonly Node[]
-  readonly blockedBy: BlockedBy | null
-  readonly problem: string | null
+  readonly blockedBy: readonly BlockedBy[]
+  readonly problems: readonly string[]
 }
 
 /** A CAPABILITY_FILE or TERM two or more in-flight TASK are attached to, naming each once. */

@@ -33,9 +33,10 @@ const READ_AT = Date.UTC(2025, 0, 1, 12, 0, 0)
 const HOUR = 3_600_000
 
 /** An answer worth a second screen, walking every rendering branch the page holds: a
- *  working TASK with a session, a held TASK waiting on one still working, a TASK released
- *  from a merged blocker, a merged TASK a released entry still names, a merged TASK no
- *  entry names, a TASK whose `blocked` names a TASK not on the queue, a problem, a debt
+ *  working TASK with a session, a held TASK whose `blocked` lists two TASKs still working
+ *  with a merged one between them, a TASK released from a merged blocker, a merged TASK
+ *  blocked entries still name, a merged TASK no entry names, a TASK whose `blocked` names
+ *  a TASK not on the queue, a problem, a debt
  *  with its named node, and one whose key names no node at all — so no literal the script
  *  could emit goes unrendered. Its rows also walk the phase account's every branch: alpha
  *  carries a returning word (implement stood, left, and stood again) with a loop past
@@ -87,7 +88,7 @@ const ANSWER: Docket = {
       session: { listed: false },
     },
     {
-      // The held group's blocker: still working, so the TASK waiting on it is held.
+      // One of the held row's blockers: still working, so the TASK waiting on it is held.
       task: 'early',
       state: 'building',
       phase: null,
@@ -102,14 +103,14 @@ const ANSWER: Docket = {
       session: { listed: false },
     },
     {
-      // Released from a merged blocker: not held, so its mark keeps the muted spelling of
-      // a recorded fact rather than the waiting look.
+      // Released from a merged blocker: not held, so its row names no blocker — and still
+      // working, so the held row that lists it waits on it.
       task: 'frontier',
       state: 'building',
       phase: 'build-green',
       round: 1,
       branch: 'work/frontier',
-      blocked: { task: 'base-task', reason: 'built on it' },
+      blocked: [{ task: 'base-task', reason: 'built on it' }],
       stateAgeSeconds: 8000,
       heartbeatAgeSeconds: 30,
       phaseAgeSeconds: 500,
@@ -118,14 +119,19 @@ const ANSWER: Docket = {
       session: { listed: false },
     },
     {
-      // The held row itself: waiting on a TASK still working, its mark reading as a
-      // waiting state, standing below the Held subheading.
+      // The held row itself: its list names two TASKs still working and, between them, a
+      // merged one — so its row names the two it still waits for, in list order, and not
+      // the merged one, standing below the Held subheading.
       task: 'late',
       state: 'queued',
       phase: null,
       round: null,
       branch: 'work/late',
-      blocked: { task: 'early', reason: 'built on it' },
+      blocked: [
+        { task: 'early', reason: 'built on it' },
+        { task: 'base-task', reason: 'reads its schema' },
+        { task: 'frontier', reason: 'stacked on it' },
+      ],
       stateAgeSeconds: 999,
       heartbeatAgeSeconds: 5,
       phaseAgeSeconds: null,
@@ -153,7 +159,9 @@ const ANSWER: Docket = {
       phase: 'plan',
       round: 1,
       branch: 'work/stacked',
-      blocked: { task: 'other-task', reason: 'stacked on it' },
+      // Its one blocker names a TASK not on the queue: not held, so its row names no
+      // blocker.
+      blocked: [{ task: 'other-task', reason: 'stacked on it' }],
       stateAgeSeconds: 300,
       heartbeatAgeSeconds: 12,
       phaseAgeSeconds: 250,
@@ -197,8 +205,8 @@ function fixtureRow(task: string, overrides: Partial<Omit<DocketRow, 'task'>> = 
 }
 
 /** The archive the completed section answers, walking its rendering branches: two finished
- *  TASKs held latest start first, the order the archive's answer arrives in — one blocked
- *  by another TASK, one blocked by nothing — with milliseconds on the later-started one's
+ *  TASKs held latest start first, the order the archive's answer arrives in — one whose
+ *  `blocked` lists two TASKs, one blocked by nothing — with milliseconds on the later-started one's
  *  moments, so the page's trim of them is pinned, and lived durations the page's own age()
  *  spelling has to spell. */
 const ARCHIVE: readonly ArchiveRecord[] = [
@@ -206,7 +214,10 @@ const ARCHIVE: readonly ArchiveRecord[] = [
     // The later start — the TASK enqueued most recently stands first in the section.
     task: 'second',
     branch: 'work/second',
-    blocked: { task: 'first', reason: 'stacked on it' },
+    blocked: [
+      { task: 'first', reason: 'stacked on it' },
+      { task: 'origin', reason: 'reads its schema' },
+    ],
     enqueuedAt: '2025-01-01T09:30:00.123Z',
     settledAt: '2025-01-01T10:45:00.123Z',
     livedSeconds: 75 * 60,
@@ -395,9 +406,13 @@ async function runPage(mode: PageMode) {
   }
 }
 
-/** The page's own script, lifted out of the page unchanged. */
+/** The page's own script, lifted out of the page unchanged. The script is the same whatever
+ *  answer the page was written with, so it is lifted from an empty one: a fault in the
+ *  server's rows then fails the tests that read those rows, not every test that runs the
+ *  script. */
 function pageScript(): string {
-  const match = /<script>([\s\S]*)<\/script>/.exec(docketPage(ANSWER, ARCHIVE))
+  const empty: Docket = { rows: [], problems: [], outstanding: [] }
+  const match = /<script>([\s\S]*)<\/script>/.exec(docketPage(empty, []))
   if (match === null) throw new Error('the docket page holds no inline script')
   return match[1]!
 }
@@ -483,6 +498,19 @@ it('shows every age exactly as the last answer held it', async () => {
   // another number the row carries: the settled row's state age standing in would pass
   // every other assertion here.
   expect(rows).toContain('—')
+  // Pinned to the in-phase cell (the fifth) of each phase-less row, so a dash elsewhere on
+  // the page cannot answer for it and no number can stand in that cell.
+  for (const task of ['early', 'late', 'settled']) {
+    const inPhase = cellsOf(rowOf(rows, task))[4]
+    expect(inPhase).toContain('—')
+    expect(inPhase).not.toMatch(/[0-9]/)
+  }
+  // Each answered age pinned to its own row's own cell — in-phase the fifth, heartbeat the
+  // sixth — so a phase-totals cell carrying the same spelling cannot answer for it.
+  expect(cellsOf(rowOf(rows, 'alpha'))[4]).toContain('1h 40m 0s')
+  expect(cellsOf(rowOf(rows, 'alpha'))[5]).toContain('1m 30s')
+  expect(cellsOf(rowOf(rows, 'stacked'))[4]).toContain('4m 10s')
+  expect(cellsOf(rowOf(rows, 'stacked'))[5]).toContain('12s')
 
   page.renewals[0]!()
   await page.flush()
@@ -566,7 +594,7 @@ it('renders every queue entry its own row, however its blocked names another', a
     rows: [
       fixtureRow('anchored', { phase: 'plan', round: 1 }),
       fixtureRow('loose', { phase: 'plan', round: 1 }),
-      fixtureRow('tethered', { phase: 'build-green', round: 1, blocked: { task: 'anchored', reason: 'built on it' } }),
+      fixtureRow('tethered', { phase: 'build-green', round: 1, blocked: [{ task: 'anchored', reason: 'built on it' }] }),
     ],
     problems: [],
     outstanding: [],
@@ -583,53 +611,113 @@ it('renders every queue entry its own row, however its blocked names another', a
   // No entry hides behind another's row: each row carries its own phase word, the blocked
   // TASK's as much as its blocker's.
   expect((rowsHtml.match(/<span class="phase">/g) ?? []).length).toBe(3)
+  expect(cellsOf(rowOf(rowsHtml, 'anchored'))[1]).toContain('plan')
+  expect(cellsOf(rowOf(rowsHtml, 'loose'))[1]).toContain('plan')
+  expect(cellsOf(rowOf(rowsHtml, 'tethered'))[1]).toContain('build-green')
 })
 
 // Requirement: The rendered page gives every queue entry its own row
-// Scenario: A TASK whose MANIFEST carries a blocked names on its row the TASK that blocks it
-// GIVEN a TASK blocked on a TASK still working, one blocked on a name no queue entry answers, and one blocked on a gone name whose branch coincides with its own name
-// WHEN their rows render
-// THEN each row names the TASK its blocked names — present or dangling, the mark standing in the branch column spelled `blocked by` — the held row's mark reading as a waiting state and the released row's as a muted recorded fact, and a row blocked by nothing carrying no mark at all
-it("names on a blocked TASK's row the TASK that blocks it", async () => {
-  const blocked: Docket = {
+// Scenario: A held row names each TASK it still waits for, and only those
+// GIVEN a TASK whose `blocked` lists two TASKs still on the queue whose state words are not merged - one building, one only queued and not yet started - one TASK that has merged but still stands on the queue, and one name no queue entry answers
+// WHEN its row renders
+// THEN the row names both TASKs still on the queue whose state word is not merged, the queued one as much as the building one, and names neither the merged TASK nor the unanswered name as a TASK it waits for
+it('names on a held row each TASK it still waits for, and only those', async () => {
+  const waiting: Docket = {
     rows: [
-      fixtureRow('holder', { phase: 'plan', round: 1 }),
-      fixtureRow('on-dangling', { phase: 'plan', round: 1, blocked: { task: 'gone', reason: 'built on it' } }),
-      fixtureRow('on-holder', { phase: 'plan', round: 1, blocked: { task: 'holder', reason: 'built on it' } }),
-      fixtureRow('selfnamed', { phase: 'plan', round: 1, branch: 'selfnamed', blocked: { task: 'gone', reason: 'built on it' } }),
+      fixtureRow('ember', { state: 'merged', phase: 'scout', round: 1 }),
+      fixtureRow('kiln', { phase: 'plan', round: 1 }),
+      fixtureRow('quarry', { state: 'queued' }),
+      fixtureRow('waiter', {
+        phase: 'plan',
+        round: 1,
+        blocked: [
+          { task: 'kiln', reason: 'built on it' },
+          { task: 'ember', reason: 'reads its schema' },
+          { task: 'quarry', reason: 'stacked on it' },
+          { task: 'phantom', reason: 'shares its config' },
+        ],
+      }),
     ],
     problems: [],
     outstanding: [],
   }
-  const { elements } = await renderPageWith(blocked)
-  const rowsHtml = elements.get('rows')?.innerHTML ?? ''
+  const { elements } = await renderPageWith(waiting)
 
-  // The held row's mark — its blocker still working — reads as a waiting state, and the
-  // dangling name still names the TASK it names: the row records the field, never decides
-  // it.
-  expect(rowsHtml).toContain('<td>work/on-holder <span class="waiting">blocked by holder</span></td>')
-  expect(rowsHtml).toContain('<td>work/on-dangling <span class="muted">blocked by gone</span></td>')
-  // The coinciding branch renders nowhere, and the mark follows it with no separator space
-  // before it — the space appears only when something precedes the mark.
-  expect(rowsHtml).toContain('<td><span class="muted">blocked by gone</span></td>')
-  // A row blocked by nothing carries no mark at all: the blocker's own branch stands alone
-  // in its cell — a mark would lengthen it.
-  expect(rowsHtml).toContain('<td>work/holder</td>')
+  // The rows the script renders and the rows the server ships alike: the held row names
+  // the building TASK and the queued one, and neither the merged TASK nor the name no
+  // entry answers — read within the held row's own bounds, so the other rows' own names
+  // cannot answer for it.
+  for (const rowsHtml of [elements.get('rows')?.innerHTML ?? '', shippedInner(shippedMarkup(waiting), 'rows', 'tbody')]) {
+    const row = rowOf(rowsHtml, 'waiter')
+    expect(row).toContain('kiln')
+    expect(row).toContain('quarry')
+    expect(row).not.toContain('ember')
+    expect(row).not.toContain('phantom')
+  }
+})
+
+// Requirement: The rendered page gives every queue entry its own row
+// Scenario: A row that is not held names no blocker
+// GIVEN a TASK whose `blocked` names only a merged TASK still on the queue, a TASK whose `blocked` names only a name no queue entry answers, and a TASK blocked by nothing
+// WHEN their rows render
+// THEN none of the three rows names a blocker
+it('names no blocker on a row that is not held', async () => {
+  const released: Docket = {
+    rows: [
+      fixtureRow('adrift', { phase: 'plan', round: 1, blocked: [{ task: 'phantom', reason: 'built on it' }] }),
+      fixtureRow('after', { phase: 'plan', round: 1, blocked: [{ task: 'ember', reason: 'built on it' }] }),
+      fixtureRow('ember', { state: 'merged', phase: 'scout', round: 1 }),
+      fixtureRow('idle', { phase: 'plan', round: 1 }),
+    ],
+    problems: [],
+    outstanding: [],
+  }
+  const { elements } = await renderPageWith(released)
+
+  // The rows the script renders and the rows the server ships alike: each of the three
+  // rows leaves its blocker unnamed, and its branch cell holds its branch and nothing else
+  // — no mark a released or dangling blocker would have left behind.
+  for (const rowsHtml of [elements.get('rows')?.innerHTML ?? '', shippedInner(shippedMarkup(released), 'rows', 'tbody')]) {
+    expect(rowOf(rowsHtml, 'after')).not.toContain('ember')
+    expect(rowOf(rowsHtml, 'adrift')).not.toContain('phantom')
+    for (const task of ['adrift', 'after', 'idle']) {
+      expect(branchCellOf(rowsHtml, task)).toBe(`work/${task}`)
+    }
+  }
 })
 
 // Requirement: The rendered page gives every queue entry its own row
 // Scenario: Rows stand with TASKs that are not held before TASKs that are held, in name order within each group
-// GIVEN held TASKs — blocked naming TASKs still on the queue whose state word is not merged — mixed in name order with TASKs not held: free TASKs, a TASK whose blocked name dangles, and a merged entry a pass has not pruned
+// GIVEN held TASKs - any entry of their blocked names a TASK still on the queue whose state word is not merged, one of them listing a merged TASK first and, after it, a TASK still on the queue whose state word is queued - mixed in name order with TASKs not held: free TASKs, a TASK whose blocked name dangles, a TASK every blocker of which has merged, and a merged entry a pass has not pruned
 // WHEN the page renders
 // THEN every not-held row stands above every held row, name order within each group, and one Held subheading row stands between the two groups so the partition reads as the two groups it is — while no heading stands at all when nothing is held
 it('stands TASKs that are not held before TASKs that are held, in name order within each group', async () => {
   const mixed: Docket = {
     rows: [
-      fixtureRow('amber', { phase: 'plan', round: 1, blocked: { task: 'zulu', reason: 'built on it' } }),
+      fixtureRow('amber', { phase: 'plan', round: 1, blocked: [{ task: 'zulu', reason: 'built on it' }] }),
       fixtureRow('brooke', { phase: 'plan', round: 1 }),
-      fixtureRow('coral', { phase: 'plan', round: 1, blocked: { task: 'nowhere', reason: 'built on it' } }),
+      fixtureRow('coral', { phase: 'plan', round: 1, blocked: [{ task: 'nowhere', reason: 'built on it' }] }),
       fixtureRow('done-one', { state: 'merged', phase: 'scout', round: 1 }),
-      fixtureRow('york', { phase: 'plan', round: 1, blocked: { task: 'brooke', reason: 'built on it' } }),
+      fixtureRow('done-two', { state: 'merged', phase: 'scout', round: 1 }),
+      fixtureRow('freed', {
+        phase: 'plan',
+        round: 1,
+        blocked: [
+          { task: 'done-one', reason: 'built on it' },
+          { task: 'done-two', reason: 'reads its schema' },
+        ],
+      }),
+      fixtureRow('quay', { state: 'queued' }),
+      // Held by its second entry alone: the merged TASK it lists first holds nothing, and
+      // the queued TASK after it is still on the queue.
+      fixtureRow('york', {
+        phase: 'plan',
+        round: 1,
+        blocked: [
+          { task: 'done-one', reason: 'built on it' },
+          { task: 'quay', reason: 'stacked on it' },
+        ],
+      }),
       fixtureRow('zulu', { phase: 'plan', round: 1 }),
     ],
     problems: [],
@@ -638,11 +726,21 @@ it('stands TASKs that are not held before TASKs that are held, in name order wit
   const { elements } = await renderPageWith(mixed)
   const rowsHtml = elements.get('rows')?.innerHTML ?? ''
 
-  // Not-held before held, name order within each group: brooke, coral, done-one, zulu —
-  // the merged entry among the not-held — then the one Held subheading, then amber and
-  // york, whose names sort before brooke's but whose rows wait behind the heading.
+  // Not-held before held, name order within each group: brooke, coral, done-one, done-two,
+  // freed, quay, zulu — the merged entries and the TASK every blocker of which has merged
+  // among the not-held — then the one Held subheading, then amber and york, whose names
+  // sort before the free TASKs' but whose rows wait behind the heading.
   const at = (task: string): number => rowsHtml.indexOf(`<td>${task}`)
-  for (const [before, after] of [['brooke', 'coral'], ['coral', 'done-one'], ['done-one', 'zulu']] as const) {
+  expect(at('brooke')).toBeGreaterThan(-1)
+  const notHeldPairs = [
+    ['brooke', 'coral'],
+    ['coral', 'done-one'],
+    ['done-one', 'done-two'],
+    ['done-two', 'freed'],
+    ['freed', 'quay'],
+    ['quay', 'zulu'],
+  ] as const
+  for (const [before, after] of notHeldPairs) {
     expect(at(before)).toBeLessThan(at(after))
   }
   const heading = '<tr class="group"><th colspan="8" scope="colgroup">Held</th></tr>'
@@ -662,6 +760,7 @@ it('stands TASKs that are not held before TASKs that are held, in name order wit
   }
   const freeHtml = (await renderPageWith(free)).elements.get('rows')?.innerHTML ?? ''
   expect(freeHtml).not.toContain('<tr class="group">')
+  expect(shippedMarkup(free)).not.toContain('<tr class="group">')
 })
 
 // Requirement: The rendered page gives every queue entry its own row
@@ -676,12 +775,14 @@ it('keeps a merged entry still on the queue its own row, shown muted', async () 
         state: 'merged',
         phase: 'scout',
         round: 1,
+        heartbeatAgeSeconds: 40,
+        session: { listed: true, attach: 'tmux -L proofspec attach-session -t done-one' },
         phaseAgeSeconds: 20_000,
         phaseHistory: [{ phase: 'scout', round: 1, since: READ_AT - 20_000_000 }],
         phaseAccount: [{ word: 'scout', totalSeconds: 20_000, roundsReached: 1, live: true }],
       }),
       fixtureRow('standing', { phase: 'plan', round: 1 }),
-      fixtureRow('unlatched', { phase: 'build-green', round: 1, blocked: { task: 'done-one', reason: 'built on it' } }),
+      fixtureRow('unlatched', { phase: 'build-green', round: 1, blocked: [{ task: 'done-one', reason: 'built on it' }] }),
     ],
     problems: [],
     outstanding: [],
@@ -694,17 +795,54 @@ it('keeps a merged entry still on the queue its own row, shown muted', async () 
   // word and round as any row does.
   expect(rowsHtml).toContain('<tr class="muted"><td>done-one <span class="landed">landed</span></td>')
   expect(rowsHtml).toContain('<td><span class="phase">scout</span></td><td>1</td>')
+  // Its facts read off its own row's cells, so no neighbour's cell can stand in for them:
+  // the phase word, the round, the branch, the in-phase and heartbeat ages, and the account.
+  const doneCells = cellsOf(rowOf(rowsHtml, 'done-one'))
+  expect(doneCells[1]).toContain('scout')
+  expect(doneCells[2]).toBe('1')
+  expect(doneCells[3]).toContain('work/done-one')
+  expect(doneCells[4]).toContain('5h 33m 20s')
+  // Facts the row really holds, so blanking them on a merged row could not pass as an absence.
+  expect(doneCells[5]).toBe('40s')
+  expect(doneCells[6]).toContain('tmux -L proofspec attach-session -t done-one')
+  expect(doneCells.at(-1)).toContain('scout 5h 33m 20s')
+  expect(doneCells).toHaveLength(8)
   // The standing rows answer it open and unbadged — the muting and the badge are the
   // merged row's own facts, not the renderer's habit — and the released TASK keeps a row
-  // of its own, its mark the muted spelling of a recorded fact.
+  // of its own, which names no blocker: its branch cell holds its branch alone.
   expect(rowsHtml).toContain('<tr><td>standing</td>')
   expect(rowsHtml).toContain('<tr><td>unlatched</td>')
-  expect(rowsHtml).toContain('<td>work/unlatched <span class="muted">blocked by done-one</span></td>')
+  expect(rowOf(rowsHtml, 'unlatched')).not.toContain('done-one')
+  expect(branchCellOf(rowsHtml, 'unlatched')).toBe('work/unlatched')
   expect((rowsHtml.match(/<tr class="muted">/g) ?? []).length).toBe(1)
   expect((rowsHtml.match(/<span class="landed">landed<\/span>/g) ?? []).length).toBe(1)
+  // Until a pass prunes its entry: the same answer without the entry leaves no row and no
+  // badge behind, and the row it released still stands, naming no blocker.
+  const pruned: Docket = { ...withMerged, rows: withMerged.rows.filter(row => row.task !== 'done-one') }
+  const prunedHtml = (await renderPageWith(pruned)).elements.get('rows')?.innerHTML ?? ''
+  expect(prunedHtml).not.toContain('done-one')
+  expect(prunedHtml).not.toContain('landed')
+  expect(prunedHtml).toContain('<tr><td>unlatched</td>')
   // The shipped half pins the same spelling — the muting and the badge are content the
   // server answers, not something the script adds.
   expect(shippedMarkup(withMerged)).toContain('<tr class="muted"><td>done-one <span class="landed">landed</span></td>')
+  // And its facts on the shipped half, each in its own cell, since the two renderers are separate code.
+  const shippedRows = shippedInner(shippedMarkup(withMerged), 'rows', 'tbody')
+  // No other shipped row gains the muting or the badge, and the released row names no blocker.
+  expect((shippedRows.match(/<tr class="muted">/g) ?? []).length).toBe(1)
+  expect((shippedRows.match(/<span class="landed">landed<\/span>/g) ?? []).length).toBe(1)
+  expect(shippedRows).toContain('<tr><td>standing</td>')
+  expect(shippedRows).toContain('<tr><td>unlatched</td>')
+  expect(rowOf(shippedRows, 'unlatched')).not.toContain('done-one')
+  const shippedDone = cellsOf(rowOf(shippedRows, 'done-one'))
+  expect(shippedDone[1]).toContain('scout')
+  expect(shippedDone[2]).toBe('1')
+  expect(shippedDone[3]).toContain('work/done-one')
+  expect(shippedDone[4]).toContain('5h 33m 20s')
+  expect(shippedDone[5]).toBe('40s')
+  expect(shippedDone[6]).toContain('tmux -L proofspec attach-session -t done-one')
+  expect(shippedDone.at(-1)).toContain('scout 5h 33m 20s')
+  expect(shippedDone).toHaveLength(8)
 })
 
 // Requirement: The rendered page gives every queue entry its own row
@@ -716,8 +854,8 @@ it('shows no fraction and no disclosure', async () => {
   const linked: Docket = {
     rows: [
       fixtureRow('anchor', { state: 'merged' }),
-      fixtureRow('brace', { phase: 'build-green', round: 1, blocked: { task: 'anchor', reason: 'built on it' } }),
-      fixtureRow('cargo', { phase: 'plan', round: 1, blocked: { task: 'brace', reason: 'built on it' } }),
+      fixtureRow('brace', { phase: 'build-green', round: 1, blocked: [{ task: 'anchor', reason: 'built on it' }] }),
+      fixtureRow('cargo', { phase: 'plan', round: 1, blocked: [{ task: 'brace', reason: 'built on it' }] }),
     ],
     problems: [],
     outstanding: [],
@@ -729,12 +867,40 @@ it('shows no fraction and no disclosure', async () => {
   // — in the markup the server ships no less than in the rows the script renders.
   expect(first).not.toContain('<details')
   expect(first).not.toContain('<summary')
-  expect(first).not.toMatch(/[0-9]+\/[0-9]+/)
+  expect(holdsFraction(first)).toBe(false)
   expect(shippedMarkup(linked)).not.toContain('<details')
   expect(shippedMarkup(linked)).not.toContain('<summary')
+  expect(holdsFraction(shippedMarkup(linked))).toBe(false)
+  // The other sections the script renders are "anywhere" too: the completed archive, the
+  // problems, and the rulings each hold no fraction either.
+  for (const section of ['archive-rows', 'problems', 'rulings']) {
+    expect(holdsFraction(page.innerHtmlOf(section))).toBe(false)
+  }
+  // A page whose answer really holds a problem and a ruling, so those sections have content
+  // to hold a fraction or a disclosure at all.
+  const full = await renderPageWith(ANSWER)
+  for (const section of ['rows', 'archive-rows', 'problems', 'rulings']) {
+    const html = full.innerHtmlOf(section)
+    expect(html).not.toBe('')
+    expect(html).not.toContain('<details')
+    expect(html).not.toContain('<summary')
+    expect(holdsFraction(html)).toBe(false)
+  }
+  // The shipped half of that same full answer: filled rows, accounts, problems and rulings.
+  const fullShipped = shippedMarkup(ANSWER)
+  for (const id of ['rows', 'archive-rows']) {
+    const html = shippedInner(fullShipped, id, 'tbody')
+    expect(html).not.toBe('')
+    expect(html).not.toContain('<details')
+    expect(html).not.toContain('<summary')
+    expect(holdsFraction(html)).toBe(false)
+  }
+  expect(fullShipped).not.toContain('<details')
+  expect(fullShipped).not.toContain('<summary')
+  expect(holdsFraction(fullShipped)).toBe(false)
 
   // The refresh carries nothing a disclosure would have owned: the rows re-render through
-  // text and visibility writes alone — no open flag, no focus, nothing else to carry.
+  // text and visibility writes alone — no open flag, no other property written.
   page.renewals[0]!()
   await page.flush()
   expect(page.elements.get('rows')?.innerHTML).toBe(first)
@@ -752,6 +918,14 @@ it('shows no fraction and no disclosure', async () => {
     'rulings.hidden',
     'rulings.innerHTML',
   ])
+  // A refresh answering something new really does re-render, through those same writes alone.
+  const before = page.elementWrites.size
+  page.setAnswer({ ...linked, rows: linked.rows.map(row => ({ ...row, branch: 'work/renamed' })) })
+  page.renewals[0]!()
+  await page.flush()
+  expect(page.elements.get('rows')?.innerHTML).toContain('work/renamed')
+  expect(page.elements.get('rows')?.innerHTML).not.toBe(first)
+  expect(page.elementWrites.size).toBe(before)
 })
 
 // Requirement: The docket answers on a page
@@ -778,12 +952,47 @@ it("renders the branch only when it differs from the TASK's name", async () => {
   expect(rowsHtml).not.toContain('<td>plain </td>')
 })
 
+/** Whether a page shows a number over a number in the plain spellings a renderer would write:
+ *  a slash (spaced, split across tags, or in an attribute), `&#47;`, `&sol;`, U+2044, the word
+ *  `of`, a vulgar-fraction character, or a progress or meter element. Not an exhaustive list of
+ *  every way to spell one. The script and styles are code, not what a person reads, and are
+ *  left out. */
+function holdsFraction(html: string): boolean {
+  const shown = html.replace(/<(script|style)[^>]*>[\s\S]*?<\/\1>/g, '')
+  const spelled = (text: string): string => text.replace(/&#47;|&#x2f;|&sol;|\u2044/gi, '/')
+  const fraction = /[0-9]+\s*(?:\/|of)\s*[0-9]+/
+  return (
+    fraction.test(spelled(shown))
+    || fraction.test(spelled(shown.replace(/<[^>]*>/g, '')))
+    || /[\u00bc-\u00be\u2150-\u215e]|<progress|<meter/.test(shown)
+  )
+}
+
+/** One TASK's own row, from its open tag to its closing one — so what a test reads of it
+ *  belongs to that TASK alone, never to a neighbour that names it. */
+function rowOf(rowsHtml: string, task: string): string {
+  const row = new RegExp(`<tr(?: class="muted")?><td>${task}(?: <span class="landed">landed</span>)?</td>[\\s\\S]*?</tr>`).exec(rowsHtml)?.[0]
+  if (row === undefined) throw new Error(`the rows hold no TASK ${task}`)
+  return row
+}
+
+/** The content of each cell one row holds, in column order. */
+function cellsOf(row: string): readonly string[] {
+  return [...row.matchAll(/<td>([\s\S]*?)<\/td>/g)].map(match => match[1]!)
+}
+
 /** The phase-totals cell one row carries — the last cell the row holds, so the row's own
  *  boundaries frame it. */
 function accountCellOf(rowsHtml: string, task: string): string {
-  const row = new RegExp(`<tr(?: class="muted")?><td>${task}(?: <span class="landed">landed</span>)?</td>[\\s\\S]*?</tr>`).exec(rowsHtml)?.[0]
-  if (row === undefined) throw new Error(`the rows hold no TASK ${task}`)
-  return ([...row.matchAll(/<td>([\s\S]*?)<\/td>/g)].map(match => match[1]!).at(-1) ?? '')
+  return cellsOf(rowOf(rowsHtml, task)).at(-1) ?? ''
+}
+
+/** The branch cell one live row carries — the fourth, after the TASK, the phase word, and
+ *  the round. */
+function branchCellOf(rowsHtml: string, task: string): string {
+  const cell = cellsOf(rowOf(rowsHtml, task))[3]
+  if (cell === undefined) throw new Error(`the row of TASK ${task} holds no branch cell`)
+  return cell
 }
 
 // Requirement: The docket answers on a page
@@ -921,7 +1130,11 @@ it('renders the archive records as a completed section in start order, latest fi
     {
       task: 'bravo',
       branch: 'work/bravo',
-      blocked: { task: 'zeta', reason: 'stacked on it' },
+      // Two blockers, listed out of name order, so the record's row must keep the list's own.
+      blocked: [
+        { task: 'zeta', reason: 'stacked on it' },
+        { task: 'alpha', reason: 'reads its schema' },
+      ],
       enqueuedAt: '2025-01-01T09:50:00.123Z',
       settledAt: '2025-01-01T10:20:00.123Z',
       livedSeconds: 30 * 60,
@@ -954,7 +1167,12 @@ it('renders the archive records as a completed section in start order, latest fi
   const archived = page.elements.get('archive-rows')?.innerHTML ?? ''
 
   expect(rows).toContain('<td>alpha</td>')
-  expect(archived).toContain('<td>bravo</td><td>work/bravo <span class="muted">blocked by zeta</span></td>')
+  expect(archived).toContain('<td>bravo</td><td>work/bravo <span class="muted">blocked by zeta, alpha</span></td>')
+  // Both blockers stand in bravo's own branch cell, in the record's list order.
+  const bravoBranch = cellsOf(rowOf(archived, 'bravo'))[1] ?? ''
+  expect(bravoBranch).toContain('zeta')
+  expect(bravoBranch).toContain('alpha')
+  expect(bravoBranch.indexOf('zeta')).toBeLessThan(bravoBranch.indexOf('alpha'))
   expect(archived).toContain('<td>zeta</td><td>work/zeta</td>')
   expect(archived).toContain('<td>alpha</td><td>work/alpha</td>')
   // The lived column, in the page's own age spelling — thirty minutes, seventy-five, forty-five.
@@ -967,6 +1185,7 @@ it('renders the archive records as a completed section in start order, latest fi
   expect(archived.indexOf('<td>zeta</td>')).toBeLessThan(archived.indexOf('<td>alpha</td>'))
   // The moments as the page spells them — milliseconds trimmed, a precision the JSON keeps and the page does not.
   expect(archived).toContain('<td>2025-01-01T09:50:00Z</td>')
+  expect(archived).toContain('<td>2025-01-01T10:20:00Z</td>')
   expect(archived).not.toContain('.123Z')
 })
 
@@ -1083,14 +1302,41 @@ it('carries the docket\'s facts as visible content in the markup it ships', () =
   expect(markup).toContain('through round 3')
   expect(markup).toContain(htmlEscaped('task broken has no MANIFEST'))
   expect(markup).toContain(htmlEscaped(RULING.answerWith))
-  // The flat rows' own reach, shipped as content: every blocked mark spells the name it
-  // records — held as a waiting state, released as a muted fact, dangling names included —
-  // the held group stands under its Held subheading, and a merged entry keeps its muted
-  // row with a landed badge beside its name.
-  expect(markup).toContain('<span class="waiting">blocked by early</span>')
-  expect(markup).toContain('<span class="muted">blocked by base-task</span>')
-  expect(markup).toContain('<span class="muted">blocked by other-task</span>')
+  // The flat rows' own reach, shipped as content: the held row names each TASK it still
+  // waits behind — both still working, not the merged one its list also names — while the
+  // released row and the row whose blocker dangles name none; the held group stands under
+  // its Held subheading, and a merged entry keeps its muted row with a landed badge beside
+  // its name.
+  const rows = shippedInner(markup, 'rows', 'tbody')
+  expect(rowOf(rows, 'late')).toContain('early')
+  expect(rowOf(rows, 'late')).toContain('frontier')
+  expect(rowOf(rows, 'late')).not.toContain('base-task')
+  // The waiting mark stands in the held row's branch cell itself, naming both it waits behind.
+  const lateBranch = branchCellOf(rows, 'late')
+  expect(lateBranch).toContain('blocked by')
+  expect(lateBranch).toContain('early')
+  expect(lateBranch).toContain('frontier')
+  expect(lateBranch).not.toContain('base-task')
+  // Each round is the bare number in the round column (the third cell) of its own row.
+  expect(cellsOf(rowOf(rows, 'alpha'))[2]).toBe('2')
+  expect(cellsOf(rowOf(rows, 'stacked'))[2]).toBe('1')
+  // Both merged rows carry the landed badge beside their own name, in their own first cell.
+  expect(cellsOf(rowOf(rows, 'base-task'))[0]).toContain('base-task')
+  expect(cellsOf(rowOf(rows, 'base-task'))[0]).toContain('landed')
+  expect(cellsOf(rowOf(rows, 'settled'))[0]).toContain('settled')
+  expect(cellsOf(rowOf(rows, 'settled'))[0]).toContain('landed')
+  expect(branchCellOf(rows, 'frontier')).toBe('work/frontier')
+  expect(branchCellOf(rows, 'stacked')).toBe('work/stacked')
   expect(markup).toContain('<tr class="group"><th colspan="8" scope="colgroup">Held</th></tr>')
+  // The Held subheading stands over the held group: after every row not held, before the held row.
+  const heldAt = rows.indexOf('<tr class="group">')
+  for (const task of ['alpha', 'base-task', 'early', 'frontier', 'settled', 'stacked']) {
+    expect(rows.indexOf(rowOf(rows, task))).toBeLessThan(heldAt)
+  }
+  expect(heldAt).toBeLessThan(rows.indexOf(rowOf(rows, 'late')))
+  // The phase words stand in their own column (the second cell) of their own rows.
+  expect(cellsOf(rowOf(rows, 'alpha'))[1]).toContain('test-review')
+  expect(cellsOf(rowOf(rows, 'stacked'))[1]).toContain('plan')
   expect(markup).toContain('<tr class="muted"><td>settled <span class="landed">landed</span></td>')
   // The round stands in a column of its own beside the phase word's.
   expect(markup).toContain('<th scope="col">round</th>')

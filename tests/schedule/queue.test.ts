@@ -105,6 +105,7 @@ it('refuses a TASK name already standing in the archive, leaving the archive unt
 
   expect(result).toEqual({ ok: false, reason: expect.stringContaining('archive') })
   expect(await archivedManifestOf(repo.root, 'a')).toEqual(MANIFEST)
+  await expect(readFile(join(repo.root, '.proofspec', 'archive', 'a', 'state'), 'utf8')).resolves.toBe('merged')
   await expect(access(join(repo.root, '.proofspec', 'dispatch'))).rejects.toThrow()
 })
 

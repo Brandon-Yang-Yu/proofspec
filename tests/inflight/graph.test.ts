@@ -9,7 +9,7 @@ function change(task: string, options: Partial<TaskChange> = {}): TaskChange {
     task,
     editedCapabilities: [],
     changedTerms: [],
-    blockedBy: undefined,
+    blockedBy: [],
     ...options,
   }
 }
@@ -118,22 +118,35 @@ it('reports only the writes edge for a CAPABILITY_FILE both edited and reopened'
 })
 
 // Requirement: The graph draws a blockedBy edge straight from the MANIFEST
-// Scenario: A `blockedBy` edge carrying its reason is drawn straight from the MANIFEST
-// GIVEN a TASK whose MANIFEST carries `blocked` naming a TASK that stands on the queue in flight
+// Scenario: One `blockedBy` edge is drawn for each entry of `blocked`, each carrying its own reason
+// GIVEN a TASK whose `blocked` lists two TASKs standing in flight on the queue, each entry with a
+//       different reason
 // WHEN the graph is computed
-// THEN a blockedBy edge is drawn to the named TASK, carrying exactly the reason the MANIFEST
-//      records
-it('draws a blockedBy edge carrying its reason straight from the MANIFEST', () => {
+// THEN two blockedBy edges run from the waiting TASK, one to each named TASK, each carrying
+//      exactly the reason its own entry records, and no problem is reported
+it('draws one blockedBy edge for each entry of blocked, each carrying its own reason', () => {
   const graph = computeGraph({
-    changes: [change('b', { blockedBy: { task: 'a', reason: "needs a's parser" } })],
+    changes: [
+      change('a'),
+      change('b'),
+      change('c', {
+        blockedBy: [
+          { task: 'a', reason: "needs a's parser" },
+          { task: 'b', reason: "needs b's schema" },
+        ],
+      }),
+    ],
     failures: [],
     vocabulary: { terms: [], capabilities: [] },
-    queue: ['a', 'b'],
+    queue: ['a', 'b', 'c'],
   })
 
-  const task = graph.tasks.find(one => one.task === 'b')
-  expect(task?.blockedBy).toEqual({ task: 'a', reason: "needs a's parser" })
-  expect(task?.problem).toBeNull()
+  const task = graph.tasks.find(one => one.task === 'c')
+  expect(task?.blockedBy).toEqual([
+    { task: 'a', reason: "needs a's parser" },
+    { task: 'b', reason: "needs b's schema" },
+  ])
+  expect(task?.problems).toEqual([])
 })
 
 // Requirement: The graph draws a blockedBy edge straight from the MANIFEST
@@ -147,7 +160,7 @@ it('draws a blockedBy edge though neither branch is an ancestor of the other', (
   const graph = computeGraph({
     changes: [
       change('a'),
-      change('b', { blockedBy: { task: 'a', reason: "needs a's parser" } }),
+      change('b', { blockedBy: [{ task: 'a', reason: "needs a's parser" }] }),
     ],
     failures: [],
     vocabulary: { terms: [], capabilities: [] },
@@ -155,8 +168,46 @@ it('draws a blockedBy edge though neither branch is an ancestor of the other', (
   })
 
   const task = graph.tasks.find(one => one.task === 'b')
-  expect(task?.blockedBy).toEqual({ task: 'a', reason: "needs a's parser" })
-  expect(task?.problem).toBeNull()
+  expect(task?.blockedBy).toEqual([{ task: 'a', reason: "needs a's parser" }])
+  expect(task?.problems).toEqual([])
+})
+
+// Requirement: The graph draws a blockedBy edge straight from the MANIFEST
+// Scenario: Every TASK a waiting TASK's edges name joins it in one group, so the blockers'
+//           shared file raises no relationship
+// GIVEN a TASK blocked on two TASKs, the two blockers having both written the same
+//       CAPABILITY_FILE, with no edge between the two blockers themselves; and, beside that,
+//       the same queue with a further TASK blocked by nothing that also wrote the file
+// WHEN the graph is computed over each
+// THEN over the first no relationship is raised on that file, because the two blockers stand
+//      in the waiting TASK's one group; over the second, one relationship names every TASK
+//      that wrote the file
+it('joins every TASK a waiting TASK names into one group, so its blockers raise no relationship', () => {
+  const waitingOnTwo = [
+    change('a', { editedCapabilities: ['cli'] }),
+    change('b', { editedCapabilities: ['cli'] }),
+    change('w', {
+      blockedBy: [
+        { task: 'a', reason: "needs a's parser" },
+        { task: 'b', reason: "needs b's schema" },
+      ],
+    }),
+  ]
+  const grouped = computeGraph({
+    changes: waitingOnTwo,
+    failures: [],
+    vocabulary: { terms: [], capabilities: [] },
+    queue: ['a', 'b', 'w'],
+  })
+  expect(grouped.relationships).toEqual([])
+
+  const withUnblocked = computeGraph({
+    changes: [...waitingOnTwo, change('z', { editedCapabilities: ['cli'] })],
+    failures: [],
+    vocabulary: { terms: [], capabilities: [] },
+    queue: ['a', 'b', 'w', 'z'],
+  })
+  expect(withUnblocked.relationships).toEqual([{ node: { kind: 'capability', name: 'cli' }, tasks: ['a', 'b', 'z'] }])
 })
 
 // Requirement: A relationship is a shared CAPABILITY_FILE or TERM with no blockedBy edge already explaining it
@@ -169,7 +220,7 @@ it('draws a blockedBy edge though neither branch is an ancestor of the other', (
 it('does not report a node a blockedBy edge already explains', () => {
   const blockedPair = [
     change('a', { editedCapabilities: ['cli'] }),
-    change('b', { editedCapabilities: ['cli'], blockedBy: { task: 'a', reason: "needs a's parser" } }),
+    change('b', { editedCapabilities: ['cli'], blockedBy: [{ task: 'a', reason: "needs a's parser" }] }),
   ]
   const pair = computeGraph({
     changes: blockedPair,

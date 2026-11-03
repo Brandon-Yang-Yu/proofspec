@@ -22,10 +22,10 @@ it('carries no order, no hold, no rank, and no recommendation', () => {
   // two relationships — so no ranking of TASK by writes or by contention, either way round
   // and whatever its tie-break, could answer them in the order they stand.
   const changes = [
-    { task: 'c', editedCapabilities: ['gamma', 'alpha'], changedTerms: [], blockedBy: undefined },
-    { task: 'a', editedCapabilities: ['alpha'], changedTerms: [], blockedBy: undefined },
-    { task: 'd', editedCapabilities: ['beta', 'gamma', 'epsilon'], changedTerms: [], blockedBy: undefined },
-    { task: 'b', editedCapabilities: ['alpha', 'delta', 'beta', 'gamma'], changedTerms: [], blockedBy: undefined },
+    { task: 'c', editedCapabilities: ['gamma', 'alpha'], changedTerms: [], blockedBy: [] },
+    { task: 'a', editedCapabilities: ['alpha'], changedTerms: [], blockedBy: [] },
+    { task: 'd', editedCapabilities: ['beta', 'gamma', 'epsilon'], changedTerms: [], blockedBy: [] },
+    { task: 'b', editedCapabilities: ['alpha', 'delta', 'beta', 'gamma'], changedTerms: [], blockedBy: [] },
   ]
   const queue = changes.map(change => change.task)
   const graphFrom = (arrival: typeof changes, standing: readonly string[]) =>
@@ -62,7 +62,7 @@ it('carries no order, no hold, no rank, and no recommendation', () => {
 
   for (const graph of [first, reversed]) {
     expect(Object.keys(graph).sort()).toEqual(['relationships', 'tasks'])
-    for (const task of graph.tasks) expect(Object.keys(task).sort()).toEqual(['blockedBy', 'problem', 'reopened', 'task', 'writes'])
+    for (const task of graph.tasks) expect(Object.keys(task).sort()).toEqual(['blockedBy', 'problems', 'reopened', 'task', 'writes'])
     for (const relationship of graph.relationships) expect(Object.keys(relationship).sort()).toEqual(['node', 'tasks'])
   }
 })
@@ -87,7 +87,7 @@ it('carries a problem on the answer, naming the TASK and why, when its branch ca
   })
 
   expect(graph.tasks).toEqual([
-    { task: 'c', writes: [], reopened: [], blockedBy: null, problem: 'branch work/c does not exist' },
+    { task: 'c', writes: [], reopened: [], blockedBy: [], problems: ['branch work/c does not exist'] },
   ])
 })
 
@@ -101,8 +101,8 @@ it('carries a problem on the answer, naming the TASK and why, when its branch ca
 it('still reports every other TASK, in full, when one TASK cannot be read', () => {
   const graph = computeGraph({
     changes: [
-      { task: 'a', editedCapabilities: ['cli'], changedTerms: ['FOO'], blockedBy: { task: 'z', reason: 'needs z' } },
-      { task: 'b', editedCapabilities: ['cli'], changedTerms: [], blockedBy: undefined },
+      { task: 'a', editedCapabilities: ['cli'], changedTerms: ['FOO'], blockedBy: [{ task: 'z', reason: 'needs z' }] },
+      { task: 'b', editedCapabilities: ['cli'], changedTerms: [], blockedBy: [] },
     ],
     failures: [{ task: 'c', reason: 'branch work/c does not exist' }],
     vocabulary: {
@@ -117,8 +117,8 @@ it('still reports every other TASK, in full, when one TASK cannot be read', () =
     task: 'a',
     writes: [{ kind: 'capability', name: 'cli' }, { kind: 'term', name: 'FOO' }],
     reopened: [{ kind: 'capability', name: 'guard' }],
-    blockedBy: { task: 'z', reason: 'needs z' },
-    problem: null,
+    blockedBy: [{ task: 'z', reason: 'needs z' }],
+    problems: [],
   })
   expect(graph.relationships).toEqual([{ node: { kind: 'capability', name: 'cli' }, tasks: ['a', 'b'] }])
 })
@@ -131,7 +131,7 @@ it('still reports every other TASK, in full, when one TASK cannot be read', () =
 //      a problem, where a genuinely quiet TASK carries none
 it('is distinguishable from a TASK that genuinely relates to nothing', () => {
   const graph = computeGraph({
-    changes: [{ task: 'quiet', editedCapabilities: [], changedTerms: [], blockedBy: undefined }],
+    changes: [{ task: 'quiet', editedCapabilities: [], changedTerms: [], blockedBy: [] }],
     failures: [{ task: 'unreadable', reason: 'branch work/unreadable does not exist' }],
     vocabulary: { terms: [], capabilities: [] },
     queue: ['quiet', 'unreadable'],
@@ -139,6 +139,6 @@ it('is distinguishable from a TASK that genuinely relates to nothing', () => {
 
   const quiet = graph.tasks.find(one => one.task === 'quiet')
   const unreadable = graph.tasks.find(one => one.task === 'unreadable')
-  expect(quiet?.problem).toBeNull()
-  expect(unreadable?.problem).not.toBeNull()
+  expect(quiet?.problems).toEqual([])
+  expect(unreadable?.problems).toEqual(['branch work/unreadable does not exist'])
 })

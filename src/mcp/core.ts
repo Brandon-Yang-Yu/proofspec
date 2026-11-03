@@ -12,7 +12,7 @@ import { liveSessionCount, tmuxStartSession } from '../cli/session.ts'
 import { settleTask } from '../cli/settle.ts'
 import type { FireSchedulingPass, SchedulingPassPlan, SettleResult } from '../cli/settle.ts'
 import type { Outcome } from '../cli/types.ts'
-import type { Manifest } from '../inflight/index.ts'
+import type { BlockedBy, Manifest } from '../inflight/index.ts'
 import { BUILDING } from '../schedule/types.ts'
 import type { ScheduleActions } from '../schedule/index.ts'
 import { readSettings } from '../settings.ts'
@@ -237,12 +237,15 @@ export async function refreshHeartbeat(): Promise<void> {
 }
 
 /** The flattened shape `enqueue_task` accepts from a model, before it is mapped onto the
- *  real `Manifest` `readManifest` (`src/inflight/manifest.ts`) already parses. */
+ *  real `Manifest` `readManifest` (`src/inflight/manifest.ts`) already parses. `blocked` may
+ *  arrive as an empty list from a caller; `runEnqueueTask` refuses it before anything is
+ *  written: a TASK with nothing to wait for leaves `blocked` out, so an empty list on input
+ *  has no meaning of its own and is refused rather than guessed at. */
 export type EnqueueTaskInput = {
   readonly task: string
   readonly intentRef: string
   readonly branch: string
-  readonly blocked?: { readonly task: string; readonly reason: string }
+  readonly blocked?: readonly BlockedBy[]
 }
 
 /** Whether a TASK name is safe to use as a filesystem path segment at all. */
@@ -267,10 +270,14 @@ export function checkTaskName(task: string): TaskNameCheck {
 }
 
 /** Maps `enqueue_task`'s flattened input onto the exact `Manifest` shape `readManifest` parses:
- *  a `blocked` omitted writes no field at all, and one given is written exactly as given. */
+ *  a `blocked` omitted writes no field at all, and one given is written exactly as given,
+ *  entry for entry. An empty list has no MANIFEST to map onto; `runEnqueueTask` refuses it
+ *  first, so reaching here with one is a caller's bug. */
 export function manifestFrom(input: EnqueueTaskInput): Manifest {
   if (input.blocked === undefined) return { intentRef: input.intentRef, branch: input.branch }
-  return { intentRef: input.intentRef, branch: input.branch, blocked: input.blocked }
+  const [first, ...rest] = input.blocked
+  if (first === undefined) throw new Error('manifestFrom was handed an empty blocked list, which must be refused before mapping')
+  return { intentRef: input.intentRef, branch: input.branch, blocked: [first, ...rest] }
 }
 
 export type EnqueueTaskResult =
@@ -328,8 +335,8 @@ async function realFireSchedulingPass(plan: SchedulingPassPlan): Promise<void> {
 }
 
 /**
- * The whole of `enqueue_task`'s own job: validate the TASK name, flatten the input onto a
- * real `Manifest`, then answer exactly what `enqueue()` answers — its own write outcome is
+ * The whole of `enqueue_task`'s own job: validate the TASK name and the `blocked` list,
+ * flatten the input onto a real `Manifest`, then answer exactly what `enqueue()` answers — its own write outcome is
  * `enqueue()`'s to decide, not re-judged here. Once a TASK is genuinely newly queued, a
  * scheduling pass runs immediately — the event `specs/schedule.md` already names, closed here
  * (`specs/handoff.md`, "A successful enqueue immediately triggers a scheduling pass"). A
@@ -338,6 +345,11 @@ async function realFireSchedulingPass(plan: SchedulingPassPlan): Promise<void> {
 export async function runEnqueueTask(cwd: string, input: EnqueueTaskInput, scheduleActions?: ScheduleActions): Promise<EnqueueTaskResult> {
   const nameCheck = checkTaskName(input.task)
   if (!nameCheck.ok) return nameCheck
+  // Refused before `enqueue()` is consulted: an empty list is wrong whatever the queue holds,
+  // and naming it beats a name collision that would hide it.
+  if (input.blocked !== undefined && input.blocked.length === 0) {
+    return { ok: false, reason: 'blocked is an empty list: leave blocked out when nothing blocks this TASK' }
+  }
 
   const manifest = manifestFrom(input)
   const result = await enqueue(cwd, input.task, manifest)
@@ -382,13 +394,16 @@ const ENQUEUE_TASK_PARAMETERS = {
     intentRef: { type: 'string', description: "Where this TASK's intent is written, e.g. a spec or doc path" },
     branch: { type: 'string', description: "The TASK's own branch name" },
     blocked: {
-      type: 'object',
-      description: 'The TASK that blocks this one, when it must wait behind another TASK before starting',
-      properties: {
-        task: { type: 'string', description: 'The blocking TASK name' },
-        reason: { type: 'string', description: 'Why this TASK waits behind it' },
+      type: 'array',
+      description: 'The TASKs that block this one, when it must wait behind them before starting; leave it out when nothing blocks it',
+      items: {
+        type: 'object',
+        properties: {
+          task: { type: 'string', description: 'The blocking TASK name' },
+          reason: { type: 'string', description: 'Why this TASK waits behind it' },
+        },
+        required: ['task', 'reason'],
       },
-      required: ['task', 'reason'],
     },
   },
   required: ['task', 'intentRef', 'branch'],

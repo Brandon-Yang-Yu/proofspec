@@ -1,4 +1,4 @@
-import type { Manifest, ManifestRead } from './types.ts'
+import type { BlockedBy, Manifest, ManifestRead } from './types.ts'
 
 /**
  * Reads a MANIFEST from its JSON text. A hand-off nobody can trust is worse than none, so
@@ -31,15 +31,34 @@ type BlockedRead =
   | { readonly ok: true; readonly blocked: NonNullable<Manifest['blocked']> }
   | { readonly ok: false; readonly reason: string }
 
-/** A `blocked` field: absent means blocked by nothing, and present means it must carry both
- *  its `task` and its `reason` — a field that names a blocker without saying why, or argues
- *  a wait behind nobody, is refused naming the limb it stands without. */
+/** A `blocked` field: absent means blocked by nothing. Present, it is a list whose every entry
+ *  carries both its `task` and its `reason` — an entry that names a blocker without saying why,
+ *  or argues a wait behind nobody, is refused naming the limb it stands without. The older
+ *  single form, one `{task, reason}` written before `blocked` was a list, reads as a list of
+ *  one so nothing on disk needs rewriting. An empty list is refused too: a TASK with nothing to
+ *  wait for leaves the field out, so a list naming nobody is a hand-off nothing can trust. */
 function readBlocked(value: unknown): BlockedRead | undefined {
   if (value === undefined) return undefined
+  const listed = Array.isArray(value) ? (value as readonly unknown[]) : [value]
+  const reads = listed.map(readEntry)
+  const refused = reads.find(read => !read.ok)
+  if (refused !== undefined && !refused.ok) return refused
+
+  const entries = reads.flatMap(read => (read.ok ? [read.entry] : []))
+  const [first, ...rest] = entries
+  if (first === undefined) return { ok: false, reason: 'the MANIFEST carries a blocked that is an empty list' }
+  return { ok: true, blocked: [first, ...rest] }
+}
+
+type EntryRead = { readonly ok: true; readonly entry: BlockedBy } | { readonly ok: false; readonly reason: string }
+
+function readEntry(value: unknown): EntryRead {
   const record = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
   const task = record['task']
   const reason = record['reason']
-  if (typeof task !== 'string') return { ok: false, reason: 'the MANIFEST carries a blocked that is missing its task' }
-  if (typeof reason !== 'string') return { ok: false, reason: 'the MANIFEST carries a blocked that is missing its reason' }
-  return { ok: true, blocked: { task, reason } }
+  if (typeof task !== 'string') return { ok: false, reason: 'the MANIFEST carries a blocked entry that is missing its task' }
+  if (typeof reason !== 'string') {
+    return { ok: false, reason: 'the MANIFEST carries a blocked entry that is missing its reason' }
+  }
+  return { ok: true, entry: { task, reason } }
 }
