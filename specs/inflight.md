@@ -12,18 +12,16 @@ own history begins, and what it shares with its neighbours.
 
 ### Requirement: A MANIFEST that cannot stand is refused, naming why
 
-Reading a MANIFEST SHALL refuse it, naming why, in three cases: its JSON does not parse;
-a required field is missing; or any entry of its `blocked` is missing its `task` or its
-`reason`. A `blocked` written in the older single form, `{task, reason}`, SHALL NOT be
-refused. It reads as a list of one entry. A `blocked` that is an empty list SHALL NOT be
-refused either. It reads the same as an absent `blocked`: nothing blocks the TASK.
+Reading a MANIFEST SHALL refuse it, naming why, in four cases: its JSON does not parse;
+a required field is missing; its `blocked` is present but is an empty list; or any entry
+of its `blocked` is missing its `task` or its `reason`. A `blocked` written in the older
+single form, `{task, reason}`, SHALL NOT be refused. It reads as a list of one entry.
 
 A hand-off nobody can trust is worse than none. A MANIFEST silently dropped would leave a
 TASK invisible to the graph; one silently accepted half-shaped would leave it present under
 a shape nothing checked. Refusing before anything is built from it turns a bad hand-off into
 a problem naming its own cause, rather than a graph quietly wrong in a way nobody asked it
-to explain. An empty list is not half-shaped. It names no TASK to wait for, which is what an
-absent field says, so there is nothing to refuse.
+to explain.
 
 <!-- scenarios: generated -->
 - "A MANIFEST missing a required field is refused, naming the field" → tests/inflight/manifest.test.ts
@@ -32,7 +30,7 @@ absent field says, so there is nothing to refuse.
 - "A `blocked` entry missing its `task` is refused, naming why, wherever it stands in the list" → tests/inflight/manifest.test.ts
 - "A `blocked` in the older single form is not refused, and reads as a list of one entry" → tests/inflight/manifest.test.ts
 - "A `blocked` listing several whole entries is not refused, and reads every entry in order" → tests/inflight/manifest.test.ts
-- "A `blocked` that is an empty list is not refused, and reads the same as an absent `blocked`" → tests/inflight/manifest.test.ts
+- "A `blocked` that is an empty list is refused, naming why" → tests/inflight/manifest.test.ts
 <!-- /scenarios -->
 
 ### Requirement: A TASK's state is read literally

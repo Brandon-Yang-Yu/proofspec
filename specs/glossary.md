@@ -73,8 +73,8 @@ The JSON hand-off a TASK's own worktree carries: an `intentRef` saying where the
 intent is written, a `branch` on which the TASK's work is built, and a `blocked` field
 saying which TASKs, if any, this TASK waits behind. The field is absent when nothing
 blocks the TASK. Its branch is then cut from the BASE_BRANCH like any other. When
-something does block it, the field is a list:
-`blocked: [{task, reason}, ...]`. An empty list blocks nothing, the same as an absent field. Each entry names one TASK in `task`. Its `reason` says
+something does block it, the field is a list that is never empty:
+`blocked: [{task, reason}, ...]`. Each entry names one TASK in `task`. Its `reason` says
 why this TASK must wait behind that one. The reason travels with the name because the
 choice to wait is a decision about order, and the branches alone do not record it. A
 TASK blocked by nothing carries no reason, because building from the BASE_BRANCH is the
