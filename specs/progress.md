@@ -41,8 +41,9 @@ never from its caller's word.
 
 One more act sits outside that shared contract, in the `pi` transport alone. When a `pi`
 executor session stops on an error from the model provider while its TASK is `building`,
-the transport restarts the TASK in the Claude Code harness, in the same worktree. It is
-not a tool a session calls. The transport reacts to the session's own stop.
+the transport parks the TASK for a human: the provider's error into the entry's `QUESTION`,
+and the state word `blocked-on-question`. It is not a tool a session calls. The transport
+reacts to the session's own stop.
 
 ### Requirement: report_task_state accepts only a closed set of state words
 
@@ -318,30 +319,28 @@ stopped three other executors whose command lines held that word.
 - "The guard loads on its own as a pi extension, outside the executor's pinned one" → tests/progress/name-kill.test.ts
 <!-- /scenarios -->
 
-### Requirement: A pi executor session that stops on a provider error while its TASK is building restarts the TASK in the claude harness
+### Requirement: A pi executor session that stops on a provider error while its TASK is building parks the TASK for a human
 
 The `pi` transport SHALL watch for the moment the session stops and will not go on by
 itself. At that moment, when the session's last reply ended on an error from the model
 provider, the transport SHALL read the TASK's state word. It SHALL resolve the TASK's
 queue entry the same way `report_task_state` does, from `PROOFSPEC_QUEUE_ROOT` and
 `PROOFSPEC_TASK`, and SHALL do nothing when either is unset. When the state word is
-`building`, it SHALL first write `claude` into the entry's `executor` file. It SHALL then
-start the TASK's session again with `startSession`, in the TASK's same worktree. The restart SHALL run in a process of its own, detached from the `pi`
-session. Starting the new session kills the tmux session the `pi` session runs in, and
-the detached process lets the restart finish anyway. A stop whose last reply did not end
-on a provider error SHALL trigger nothing. A stop while the state word is anything other
-than `building` SHALL trigger nothing.
+`building`, it SHALL write the provider's error text into the entry's `QUESTION` file and
+the state word `blocked-on-question` into the entry's `state` file. It SHALL write no
+executor record and start no session: with no second harness to fall back to, what runs
+next is a human's call. A stop whose last reply did not end on a provider error SHALL
+trigger nothing. A stop while the state word is anything other than `building` SHALL
+trigger nothing.
 
 The queue runs no timer, so the session itself is the one party that sees the failure at
 the moment it happens.
 
 <!-- scenarios: generated -->
-- "A pi session that stops for good on a provider error while its TASK is building records claude as the TASK's executor and starts the TASK again in the claude harness, in the same worktree" → tests/progress/extension.test.ts
+- "A pi session that stops for good on a provider error while its TASK is building parks the TASK for a human" → tests/progress/extension.test.ts
 - "A provider error the session still goes on from by itself triggers nothing" → tests/progress/extension.test.ts
 - "A provider-error stop while the TASK is in any state other than building triggers nothing" → tests/progress/extension.test.ts
 - "A provider-error stop with PROOFSPEC_QUEUE_ROOT or PROOFSPEC_TASK unset triggers nothing" → tests/progress/extension.test.ts
 - "A stop whose last reply did not end on a provider error triggers nothing" → tests/progress/extension.test.ts
-- "The executor record is written before the restart starts" → tests/progress/extension.test.ts
-- "The restart runs in a process of its own and finishes even though the pi session is killed" → tests/progress/extension.test.ts
-- "The watch reads the TASK's entry under PROOFSPEC_QUEUE_ROOT even when the session's own directory is a different one" → tests/progress/extension.test.ts
+- "The park reads and writes the TASK's entry under PROOFSPEC_QUEUE_ROOT even when the session's own directory is a different one" → tests/progress/extension.test.ts
 <!-- /scenarios -->

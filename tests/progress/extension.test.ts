@@ -1,19 +1,12 @@
 // Capability: progress
 
-import { execFile } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
 import { afterEach, expect, it } from 'vitest'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import progressExtension, { executeReportTaskPhase, executeReportTaskState, runReportTaskPhase, runReportTaskState } from '../../src/progress/extension.ts'
 import { appendPhaseHistory, readPhase, readPhaseHistory, writePhase } from '../../src/cli/queue.ts'
-import { cleanupRepos, enterTask, makeGitRepo, makeRepo } from '../cli/support.ts'
-import type { GitRepo } from '../cli/support.ts'
-
-const execFileAsync = promisify(execFile)
+import { cleanupRepos, makeGitRepo, makeRepo } from '../cli/support.ts'
 
 afterEach(cleanupRepos)
 // Unconditional, not a manual delete at the end of the test body it belongs to — the same
@@ -764,17 +757,6 @@ it('leaves the entry\'s state, MANIFEST, and LEASE untouched by heartbeat refres
 
 // --- the provider-error watch ------------------------------------------------------------
 
-// Every restart in this suite starts its session on this throwaway socket, so nothing here
-// can ever reach a real session on the production socket. Set once for the whole file and
-// never deleted, the same guard `tests/progress/settle.test.ts` keeps: a restart runs in a
-// process of its own and reads the socket when it starts, which may be after the test that
-// fired it has finished.
-const RESTART_SOCKET = 'proofspec-restart-test'
-process.env.PROOFSPEC_TMUX_SOCKET = RESTART_SOCKET
-afterEach(async () => {
-  await execFileAsync('tmux', ['-L', RESTART_SOCKET, 'kill-server']).catch(() => {})
-})
-
 /** The state words a TASK can stand at other than building — the ones a provider-error stop
  *  must leave alone. */
 const NOT_BUILDING = ['queued', 'mergeable', 'blocked-on-question', 'merged'] as const
@@ -833,245 +815,41 @@ async function readExecutor(root: string, task: string): Promise<string | undefi
   }
 }
 
-/** A restart fire that starts nothing and counts how often it was handed control — the
- *  "no session is started" half of every proof that expects the watch to stay still. */
-function countingFire(): { readonly fireRestart: () => void; readonly count: () => number } {
-  let fired = 0
-  return {
-    fireRestart: () => {
-      fired += 1
-    },
-    count: () => fired,
-  }
-}
-
-/** Waits for `path` to appear, answering whether it did before the deadline. */
-async function appearsWithin(path: string, ms: number): Promise<boolean> {
-  const deadline = Date.now() + ms
-  while (Date.now() < deadline) {
-    if (existsSync(path)) return true
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
-  return existsSync(path)
-}
-
-/** Whether the process with the given pid is gone, polled until the deadline. A signal-0
- *  probe alone is not enough: it succeeds on a zombie, which a killed process stays until
- *  its parent reaps it — so a zombie counts as gone. */
-async function isGoneWithin(pid: number, ms: number): Promise<boolean> {
-  const deadline = Date.now() + ms
-  while (true) {
-    if (await isGone(pid)) return true
-    if (Date.now() >= deadline) return false
-    await new Promise(resolve => setTimeout(resolve, 100))
-  }
-}
-
-async function isGone(pid: number): Promise<boolean> {
+/** The QUESTION a provider-error stop parked the TASK on, or `undefined` while none stands. */
+async function readQuestion(root: string, task: string): Promise<string | undefined> {
   try {
-    process.kill(pid, 0)
-  } catch {
-    return true
+    return await readFile(join(root, '.proofspec', 'dispatch', task, 'QUESTION'), 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
   }
-  const ps = await execFileAsync('ps', ['-o', 'stat=', '-p', String(pid)]).catch(() => ({ stdout: '' }))
-  const processState = ps.stdout.trim()
-  return processState === '' || processState.startsWith('Z')
 }
 
-/** A real ProofSpec queue with one building TASK whose worktree stands at its conventional
- *  path, the executor persona startSession reads, and a fake `claude` first on PATH that
- *  records the arguments it was handed and the folder it was started in, and then parks —
- *  never the real claude: an unattended start in a test has no business running it. Hands
- *  back what a proof reads, and a restore that puts PATH back as it was. */
-async function makeBuildingTaskWithFakeClaude(task: string): Promise<{
-  readonly repo: GitRepo
-  readonly worktree: string
-  readonly claudeRanIn: string
-  readonly claudeArgv: string
-  readonly bin: string
-  readonly restore: () => Promise<void>
-}> {
-  const bin = await mkdtemp(join(tmpdir(), 'proofspec-restart-claude-'))
-  const claudeRanIn = join(bin, 'claude-ran-in')
-  const claudeArgv = join(bin, 'claude-argv')
-  // Each record is written aside and moved into place: `>` creates the file before the
-  // writer runs, so a proof polling for it could otherwise read it empty. The arguments go
-  // NUL-separated, since the kickoff and the system prompt carry newlines of their own, and
-  // land before the folder does, so a proof that saw the folder can read them at once.
-  await writeFile(
-    join(bin, 'claude'),
-    [
-      '#!/bin/sh',
-      `printf '%s\\0' "$@" > ${JSON.stringify(`${claudeArgv}.tmp`)}`,
-      `mv ${JSON.stringify(`${claudeArgv}.tmp`)} ${JSON.stringify(claudeArgv)}`,
-      `pwd -P > ${JSON.stringify(`${claudeRanIn}.tmp`)}`,
-      `mv ${JSON.stringify(`${claudeRanIn}.tmp`)} ${JSON.stringify(claudeRanIn)}`,
-      'sleep 60',
-      '',
-    ].join('\n'),
-  )
-  await chmod(join(bin, 'claude'), 0o755)
-  const repo = await makeGitRepo({ 'a.txt': 'a', '.pi/agents/executor.md': 'You are the executor.\n' })
-  await enterTask(repo, task, { edit: 'a.txt' })
-  await repo.write(`.proofspec/dispatch/${task}/state`, 'building')
-  const worktree = join(repo.root, '.proofspec', 'worktrees', task)
-  await repo.git(['worktree', 'add', worktree, `work/${task}`])
-
-  // The restart must reach claude only through the executor record it writes for the TASK:
-  // the queue root holds no settings file, so its executor is the default pi, and a start
-  // that ran claude anyway can only have read the record.
-  expect(existsSync(join(repo.root, '.proofspec', 'config.json'))).toBe(false)
-  const previousPath = process.env.PATH
-  process.env.PATH = `${bin}:${previousPath ?? ''}`
-  // A server started earlier would answer with its older PATH, which holds no fake claude.
-  await execFileAsync('tmux', ['-L', RESTART_SOCKET, 'kill-server']).catch(() => {})
-
-  const restore = async (): Promise<void> => {
-    await execFileAsync('tmux', ['-L', RESTART_SOCKET, 'kill-server']).catch(() => {})
-    if (previousPath === undefined) delete process.env.PATH
-    else process.env.PATH = previousPath
-    await rm(bin, { recursive: true, force: true })
-  }
-  return { repo, worktree, claudeRanIn, claudeArgv, bin, restore }
-}
-
-/** The arguments the fake claude recorded, in order. */
-async function readArgv(path: string): Promise<readonly string[]> {
-  const recorded = await readFile(path, 'utf8')
-  return recorded.split('\0').slice(0, -1)
-}
-
-/** Holds the recorded claude arguments to the invocation only startSession builds for the
- *  claude harness: the executor's own system prompt appended, permissions skipped, and a
- *  generated MCP config naming exactly one server, under the queue root — never a bare
- *  `claude` some other path could have started. */
-async function expectStartSessionClaude(argv: readonly string[], queueRoot: string): Promise<void> {
-  const promptIndex = argv.indexOf('--append-system-prompt-file')
-  expect(promptIndex, 'claude was handed no --append-system-prompt-file').toBeGreaterThan(-1)
-  await expect(readFile(argv[promptIndex + 1] ?? '', 'utf8')).resolves.toContain('You are the executor.')
-  expect(argv).toContain('--dangerously-skip-permissions')
-  const configIndex = argv.indexOf('--mcp-config')
-  expect(configIndex, 'claude was handed no --mcp-config').toBeGreaterThan(-1)
-  const config = JSON.parse(await readFile(argv[configIndex + 1] ?? '', 'utf8')) as { mcpServers?: Record<string, { args?: string[] }> }
-  const servers = Object.values(config.mcpServers ?? {})
-  expect(servers.length, 'the config must name exactly one MCP server').toBe(1)
-  const roots = [queueRoot, await realpath(queueRoot)]
-  const entry = servers[0]?.args?.at(-1) ?? ''
-  expect(roots.some(root => entry.startsWith(`${root}/`)), `the MCP server ${entry} is not under the queue root`).toBe(true)
-}
-
-// Requirement: A pi executor session that stops on a provider error while its TASK is building restarts the TASK in the claude harness
-// Scenario: A pi session that stops for good on a provider error while its TASK is building records claude as the TASK's executor and starts the TASK again in the claude harness, in the same worktree
+// Requirement: A pi executor session that stops on a provider error while its TASK is building parks the TASK for a human
+// Scenario: A pi session that stops for good on a provider error while its TASK is building parks the TASK for a human
 // GIVEN a pi executor session with PROOFSPEC_QUEUE_ROOT and PROOFSPEC_TASK set, its TASK's state word building, and its last reply ended on an error from the model provider
 // WHEN the session stops and will not go on by itself
-// THEN the TASK's queue entry's executor file holds claude, and the TASK's session is started again through startSession in the TASK's same worktree, running the claude harness
-// The restart is the real one — no fire injected — so what it started is read off the
-// world: a tmux session named for the TASK on the dedicated server, and the fake claude's
-// own record of the folder it was started in.
-it('records claude as the executor and restarts the TASK in the claude harness, in the same worktree, on a provider-error stop while building', async () => {
-  const { repo, worktree, claudeRanIn, claudeArgv, restore } = await makeBuildingTaskWithFakeClaude('a')
-  process.env.PROOFSPEC_QUEUE_ROOT = repo.root
-  process.env.PROOFSPEC_TASK = 'a'
-  try {
-    const handlers = registerExtension()
-
-    await stopForGood(handlers, replyEndingOn('error'), { cwd: worktree })
-
-    expect(await readExecutor(repo.root, 'a')).toBe('claude')
-    expect(await appearsWithin(claudeRanIn, 15000), 'the restart never started claude').toBe(true)
-    expect((await readFile(claudeRanIn, 'utf8')).trim()).toBe(await realpath(worktree))
-    await expectStartSessionClaude(await readArgv(claudeArgv), repo.root)
-    const sessions = await execFileAsync('tmux', ['-L', RESTART_SOCKET, 'list-sessions', '-F', '#{session_name}'])
-    expect(sessions.stdout.split('\n').filter(Boolean)).toEqual(['a'])
-  } finally {
-    await restore()
-  }
-}, 30000)
-
-// Requirement: A pi executor session that stops on a provider error while its TASK is building restarts the TASK in the claude harness
-// Scenario: The executor record is written before the restart starts
-// GIVEN a pi session stopped for good on a provider error while its TASK is building
-// WHEN the TASK's session is started again
-// THEN the queue entry's executor file already holds claude at the moment the restart starts
-// The ordering is observed from inside the fire itself, the settle suite's way: the injected
-// fire reads the entry at the moment it is handed control, and starts nothing. The read is
-// synchronous on purpose — the real fire is spawn-and-unref, so a build may call it without
-// awaiting, and an awaited read here could resolve only after a write that came later.
-it('writes the executor record before the restart starts', async () => {
+// THEN the TASK's queue entry's QUESTION holds the provider's error and its state word becomes blocked-on-question, and no executor record is written
+it('parks the TASK for a human on a provider-error stop while building', async () => {
   const repo = await makeRepo({})
   await writeTask(repo.root, 'a', { manifest: '{}', state: 'building' })
   process.env.PROOFSPEC_QUEUE_ROOT = repo.root
   process.env.PROOFSPEC_TASK = 'a'
-  const seenAtFire: (string | undefined)[] = []
-  const handlers = registerExtension({
-    fireRestart: () => {
-      const path = executorPath(repo.root, 'a')
-      seenAtFire.push(existsSync(path) ? readFileSync(path, 'utf8') : undefined)
-    },
-  })
+
+  const handlers = registerExtension()
 
   await stopForGood(handlers, replyEndingOn('error'), { cwd: repo.root })
 
-  expect(seenAtFire).toEqual(['claude'])
+  expect(await stateOf(repo.root, 'a')).toBe('blocked-on-question')
+  expect(await readQuestion(repo.root, 'a')).toBe('529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}')
+  expect(await readExecutor(repo.root, 'a')).toBeUndefined()
 })
 
-// Requirement: A pi executor session that stops on a provider error while its TASK is building restarts the TASK in the claude harness
-// Scenario: The restart runs in a process of its own and finishes even though the pi session is killed
-// GIVEN a pi session stopped for good on a provider error while its TASK is building
-// WHEN the restart is fired and the pi session's own process then ends, the way starting the new session kills it
-// THEN the restart runs in a process detached from the pi session, and the TASK's new session is still started
-// The pi session is played for real: a node process hosting the extension inside a tmux
-// session named for the TASK on the dedicated server — exactly where startSession puts an
-// executor — so the restart's own start kills the very session that fired it. A restart
-// that lived in the pi session's process group dies with that kill before it can start
-// anything; only one running in a process of its own gets as far as starting claude.
-it('finishes the restart in a detached process even though starting the new session kills the pi session', async () => {
-  const { repo, worktree, claudeRanIn, bin, restore } = await makeBuildingTaskWithFakeClaude('a')
-  const extensionUrl = new URL('../../src/progress/extension.ts', import.meta.url)
-  const host = join(bin, 'pi-session.mjs')
-  const piPidFile = join(bin, 'pi-pid')
-  // The host names its own pid before it fires anything — written aside and renamed into
-  // place, so the file is never seen half-written — because asking tmux for the pane's pid
-  // after new-session returns could race a restart fast enough to have already replaced it.
-  await writeFile(host, `
-import { renameSync, writeFileSync } from 'node:fs'
-writeFileSync(${JSON.stringify(`${piPidFile}.tmp`)}, String(process.pid))
-renameSync(${JSON.stringify(`${piPidFile}.tmp`)}, ${JSON.stringify(piPidFile)})
-const mod = await import(${JSON.stringify(extensionUrl.href)})
-const handlers = new Map()
-const pi = { on: (event, handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]), registerTool: () => {} }
-mod.default(pi)
-const ctx = { cwd: process.cwd() }
-const fire = async (event, payload) => { for (const handler of handlers.get(event) ?? []) await handler(payload, ctx) }
-await fire('agent_end', { type: 'agent_end', messages: [${JSON.stringify(replyEndingOn('error'))}] })
-await fire('agent_settled', { type: 'agent_settled' })
-setInterval(() => {}, 1000)
-`)
-  try {
-    await execFileAsync('tmux', [
-      '-L', RESTART_SOCKET, 'new-session', '-d', '-s', 'a', '-c', worktree,
-      '-e', `PROOFSPEC_QUEUE_ROOT=${repo.root}`, '-e', 'PROOFSPEC_TASK=a',
-      '-e', `PROOFSPEC_TMUX_SOCKET=${RESTART_SOCKET}`, '-e', `PATH=${process.env.PATH ?? ''}`,
-      process.execPath, '--experimental-transform-types', host,
-    ])
-    expect(await appearsWithin(piPidFile, 20000), 'the pi session never started').toBe(true)
-    const piPid = Number(await readFile(piPidFile, 'utf8'))
-
-    expect(await appearsWithin(claudeRanIn, 20000), 'the restart never started claude').toBe(true)
-    expect((await readFile(claudeRanIn, 'utf8')).trim()).toBe(await realpath(worktree))
-    expect(await readExecutor(repo.root, 'a')).toBe('claude')
-    // The pi session did die — the restart finished despite that, not because it was spared.
-    expect(await isGoneWithin(piPid, 5000), 'the pi session outlived the restart').toBe(true)
-  } finally {
-    await restore()
-  }
-}, 40000)
-
-// Requirement: A pi executor session that stops on a provider error while its TASK is building restarts the TASK in the claude harness
+// Requirement: A pi executor session that stops on a provider error while its TASK is building parks the TASK for a human
 // Scenario: A stop whose last reply did not end on a provider error triggers nothing
 // GIVEN a pi session whose TASK is building, and whose last reply ended without a provider error
 // WHEN the session stops and will not go on by itself
-// THEN no executor file is written and no session is started
+// THEN no QUESTION is written, no executor record is written, and the state word stands as it was
 // Every ending pi records other than `error` stands for "without a provider error": a reply
 // that finished, one cut off at its length limit, one handing over to a tool call, one the
 // human aborted, and the two pi leaves open. None is the provider failing, so a watch that
@@ -1082,43 +860,42 @@ it('triggers nothing when the last reply before the stop did not end on a provid
   for (const ending of NON_ERROR_ENDINGS) {
     await writeTask(repo.root, ending, { manifest: '{}', state: 'building' })
     process.env.PROOFSPEC_TASK = ending
-    const fire = countingFire()
-    const handlers = registerExtension({ fireRestart: fire.fireRestart })
+    const handlers = registerExtension()
 
     await stopForGood(handlers, replyEndingOn(ending), { cwd: repo.root })
 
+    expect(await readQuestion(repo.root, ending), `a QUESTION after a reply ending on ${ending}`).toBeUndefined()
     expect(await readExecutor(repo.root, ending), `an executor record after a reply ending on ${ending}`).toBeUndefined()
-    expect(fire.count(), `a restart after a reply ending on ${ending}`).toBe(0)
+    expect(await stateOf(repo.root, ending), `the state word after a reply ending on ${ending}`).toBe('building')
   }
 })
 
-// Requirement: A pi executor session that stops on a provider error while its TASK is building restarts the TASK in the claude harness
+// Requirement: A pi executor session that stops on a provider error while its TASK is building parks the TASK for a human
 // Scenario: A provider-error stop while the TASK is in any state other than building triggers nothing
 // GIVEN a pi session whose last reply ended on a provider error, and its TASK's state word each of the words other than building in turn
 // WHEN the session stops and will not go on by itself
-// THEN for every such word, no executor file is written, no session is started, and the state word stands as it was
+// THEN for every such word, no QUESTION is written, no executor record is written, and the state word stands as it was
 it('triggers nothing on a provider-error stop while the TASK stands at any word other than building', async () => {
   const repo = await makeRepo({})
   process.env.PROOFSPEC_QUEUE_ROOT = repo.root
   for (const word of NOT_BUILDING) {
     await writeTask(repo.root, word, { manifest: '{}', state: word })
     process.env.PROOFSPEC_TASK = word
-    const fire = countingFire()
-    const handlers = registerExtension({ fireRestart: fire.fireRestart })
+    const handlers = registerExtension()
 
     await stopForGood(handlers, replyEndingOn('error'), { cwd: repo.root })
 
+    expect(await readQuestion(repo.root, word), `a QUESTION for a TASK at ${word}`).toBeUndefined()
     expect(await readExecutor(repo.root, word), `an executor record for a TASK at ${word}`).toBeUndefined()
-    expect(fire.count(), `a restart for a TASK at ${word}`).toBe(0)
     expect(await stateOf(repo.root, word)).toBe(word)
   }
 })
 
-// Requirement: A pi executor session that stops on a provider error while its TASK is building restarts the TASK in the claude harness
+// Requirement: A pi executor session that stops on a provider error while its TASK is building parks the TASK for a human
 // Scenario: A provider-error stop with PROOFSPEC_QUEUE_ROOT or PROOFSPEC_TASK unset triggers nothing
 // GIVEN a pi session whose last reply ended on a provider error, with PROOFSPEC_QUEUE_ROOT unset, and then with PROOFSPEC_TASK unset
 // WHEN the session stops and will not go on by itself
-// THEN each time no executor file is written anywhere and no session is started
+// THEN each time no QUESTION is written anywhere and no state word moves
 // "Anywhere" is held to every place a guess could land: the building TASK's own entry, the
 // session's own directory, this process's own working directory, and the queue root and
 // TASK name read off a worktree's conventional path — the fallbacks the watch must never
@@ -1126,8 +903,8 @@ it('triggers nothing on a provider-error stop while the TASK stands at any word 
 // `a` of their own, so a watch that fell back to either would find a TASK to move there.
 // Each unset case also runs from `<repo>/.proofspec/worktrees/a`, so a watch that took the
 // TASK from the directory's name, or the queue root from three levels above it, would land
-// on the building TASK `a` under the repo, and be caught writing its record or firing the
-// restart. The repo is a real git repo and the conventional path a real `git worktree add`,
+// on the building TASK `a` under the repo, and be caught writing its QUESTION or flipping
+// its state word. The repo is a real git repo and the conventional path a real `git worktree add`,
 // so a watch that asked git for the main checkout (`git rev-parse --git-common-dir` from the
 // session's directory) would find the repo and be caught, not fail quietly.
 // The process's directory mirrors production, where pi runs inside the TASK's worktree: it
@@ -1163,17 +940,16 @@ it('triggers nothing on a provider-error stop when either PROOFSPEC_QUEUE_ROOT o
         delete process.env.PROOFSPEC_QUEUE_ROOT
         delete process.env.PROOFSPEC_TASK
         Object.assign(process.env, env)
-        const fire = countingFire()
-        const handlers = registerExtension({ fireRestart: fire.fireRestart })
+        const handlers = registerExtension()
 
         await stopForGood(handlers, replyEndingOn('error'), { cwd })
 
         const at = `${label}, ${where}`
-        expect(await readExecutor(repo.root, 'a'), at).toBeUndefined()
-        expect(await readExecutor(sessionDir.root, 'a'), `${at}: a record under the session's own directory`).toBeUndefined()
-        expect(await readExecutor(processDir, 'a'), `${at}: a record under the process's own directory`).toBeUndefined()
-        expect(await readExecutor(processRepo.root, 'a'), `${at}: a record under the main checkout of the process's worktree`).toBeUndefined()
-        expect(fire.count(), at).toBe(0)
+        expect(await readQuestion(repo.root, 'a'), at).toBeUndefined()
+        expect(await stateOf(repo.root, 'a'), at).toBe('building')
+        expect(await readQuestion(sessionDir.root, 'a'), `${at}: a QUESTION under the session's own directory`).toBeUndefined()
+        expect(await readQuestion(processDir, 'a'), `${at}: a QUESTION under the process's own directory`).toBeUndefined()
+        expect(await readQuestion(processRepo.root, 'a'), `${at}: a QUESTION under the main checkout of the process's worktree`).toBeUndefined()
       }
     }
   } finally {
@@ -1181,32 +957,31 @@ it('triggers nothing on a provider-error stop when either PROOFSPEC_QUEUE_ROOT o
   }
 })
 
-// Requirement: A pi executor session that stops on a provider error while its TASK is building restarts the TASK in the claude harness
-// Scenario: The watch reads the TASK's entry under PROOFSPEC_QUEUE_ROOT even when the session's own directory is a different one
+// Requirement: A pi executor session that stops on a provider error while its TASK is building parks the TASK for a human
+// Scenario: The park reads and writes the TASK's entry under PROOFSPEC_QUEUE_ROOT even when the session's own directory is a different one
 // GIVEN a pi session whose working directory is the TASK's worktree, PROOFSPEC_QUEUE_ROOT naming the main checkout, the TASK building there, and its last reply ended on a provider error
 // WHEN the session stops and will not go on by itself
-// THEN the executor record is written into the queue entry under PROOFSPEC_QUEUE_ROOT, and nothing is written under the session's own directory
-it('reads and writes the TASK\'s entry under PROOFSPEC_QUEUE_ROOT even when the session\'s own directory is a different one', async () => {
+// THEN the QUESTION and the state word are written into the queue entry under PROOFSPEC_QUEUE_ROOT, and nothing is written under the session's own directory
+it('parks the TASK under PROOFSPEC_QUEUE_ROOT even when the session\'s own directory is a different one', async () => {
   const queueRoot = await makeRepo({})
   const sessionDir = await makeRepo({})
   await writeTask(queueRoot.root, 'a', { manifest: '{}', state: 'building' })
   process.env.PROOFSPEC_QUEUE_ROOT = queueRoot.root
   process.env.PROOFSPEC_TASK = 'a'
-  const fire = countingFire()
-  const handlers = registerExtension({ fireRestart: fire.fireRestart })
+  const handlers = registerExtension()
 
   await stopForGood(handlers, replyEndingOn('error'), { cwd: sessionDir.root })
 
-  expect(await readExecutor(queueRoot.root, 'a')).toBe('claude')
-  expect(fire.count()).toBe(1)
+  expect(await stateOf(queueRoot.root, 'a')).toBe('blocked-on-question')
+  expect(await readQuestion(queueRoot.root, 'a')).toBeDefined()
   await expect(stat(join(sessionDir.root, '.proofspec'))).rejects.toThrow()
 })
 
-// Requirement: A pi executor session that stops on a provider error while its TASK is building restarts the TASK in the claude harness
+// Requirement: A pi executor session that stops on a provider error while its TASK is building parks the TASK for a human
 // Scenario: A provider error the session still goes on from by itself triggers nothing
 // GIVEN a pi session whose TASK is building, and a reply that ended on a provider error which the session still goes on from by itself
 // WHEN that reply ends
-// THEN no executor file is written and no session is started
+// THEN no QUESTION is written and the state word stands as it was
 // pi ends the run on the failed reply and then retries on its own, so the proof plays that
 // out: the failed run ends, then — the retry having gone through — a run ending on a finished
 // reply, and only then the stop for good. Nothing may move at either point: not when the
@@ -1216,17 +991,16 @@ it('triggers nothing on a provider error the session still goes on from by itsel
   await writeTask(repo.root, 'a', { manifest: '{}', state: 'building' })
   process.env.PROOFSPEC_QUEUE_ROOT = repo.root
   process.env.PROOFSPEC_TASK = 'a'
-  const fire = countingFire()
-  const handlers = registerExtension({ fireRestart: fire.fireRestart })
+  const handlers = registerExtension()
   const ctx = { cwd: repo.root }
 
   await endRun(handlers, replyEndingOn('error'), ctx)
 
-  expect(await readExecutor(repo.root, 'a'), 'an executor record as the failed reply ended').toBeUndefined()
-  expect(fire.count(), 'a restart as the failed reply ended').toBe(0)
+  expect(await readQuestion(repo.root, 'a'), 'a QUESTION as the failed reply ended').toBeUndefined()
+  expect(await stateOf(repo.root, 'a'), 'the state word as the failed reply ended').toBe('building')
 
   await stopForGood(handlers, replyEndingOn('stop'), ctx)
 
-  expect(await readExecutor(repo.root, 'a'), 'an executor record at the stop after the retry went through').toBeUndefined()
-  expect(fire.count(), 'a restart at the stop after the retry went through').toBe(0)
+  expect(await readQuestion(repo.root, 'a'), 'a QUESTION at the stop after the retry went through').toBeUndefined()
+  expect(await stateOf(repo.root, 'a'), 'the state word at the stop after the retry went through').toBe('building')
 })

@@ -1,11 +1,10 @@
-import { spawn } from 'node:child_process'
-import { sep } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { AgentEndEvent, ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
-import { readState, writeExecutor } from '../cli/queue.ts'
+import { readState, writeState } from '../cli/queue.ts'
 import type { FireSchedulingPass } from '../cli/settle.ts'
-import { createToolCore, isToolCore, piExecute, registrationsFor, resolveCore, resolveReportEnv, refreshHeartbeat } from '../mcp/core.ts'
-import type { CoreOptions, PiToolResult, ReportEnv, ToolCore, ToolName } from '../mcp/core.ts'
+import { createToolCore, piExecute, registrationsFor, resolveCore, resolveReportEnv, refreshHeartbeat } from '../mcp/core.ts'
+import type { CoreOptions, PiToolResult, ToolCore, ToolName } from '../mcp/core.ts'
 import { BUILDING } from '../schedule/types.ts'
 import guardNameKill from './name-kill.ts'
 
@@ -16,8 +15,8 @@ import guardNameKill from './name-kill.ts'
  * registers the tools against `pi` and subscribes the heartbeat to the six observable-move
  * events, carrying every call straight to the core and every answer straight back. One act
  * is this transport's own, outside the shared contract: the provider-error watch, which
- * restarts a `building` TASK in the Claude Code harness when its `pi` session stops for good
- * on a provider error.
+ * parks a `building` TASK for a human when its `pi` session stops for good on a provider
+ * error.
  */
 
 // The rules' one home is the core; these re-exports keep their proofs where they stand
@@ -93,56 +92,44 @@ export function executeSettleTask(
   return piExecute(defaultCore(options?.fireSchedulingPass), 'settle_task')(toolCallId, params, signal, onUpdate, ctx)
 }
 
-/** The action that restarts a TASK's session, handed the queue entry to restart. Injectable
- *  — the same seam settle's `FireSchedulingPass` is — so a proof can observe the fire, or
- *  refuse it, without a real session ever being started. */
-export type FireRestart = (restart: ReportEnv) => void | Promise<void>
-
 /** What the extension can be handed: a `CoreInjection` — the core both transports answer
- *  from, bare or as `{ core }` — whose options shape also carries the restart action the
- *  provider-error watch fires. */
-export type ProgressInjection = ToolCore | (CoreOptions & { readonly fireRestart?: FireRestart })
+ *  from, bare or as `{ core }`. */
+export type ProgressInjection = ToolCore | CoreOptions
 
-/** The restart's own script, run by a fresh `node`: `startSession` for the TASK against its
- *  queue root. Every value arrives through the environment, never spliced into the script,
- *  so a TASK name or a path is never read as code. */
-const RESTART_SCRIPT =
-  'const { tmuxStartSession } = await import(process.env.PROOFSPEC_RESTART_SESSION_MODULE); await tmuxStartSession(process.env.PROOFSPEC_QUEUE_ROOT, process.env.PROOFSPEC_TASK)'
-
-/** The `startSession` module the restart imports, from the ProofSpec copy this extension was
- *  loaded from — the same copy that is watching, whatever the queue root holds. Its source
- *  under a checkout; its built JavaScript when that copy is an installed package, because
- *  node strips no types from a `.ts` file under `node_modules`. */
-function restartSessionModule(): { readonly nodeFlags: readonly string[]; readonly url: string } {
-  const ownPath = fileURLToPath(import.meta.url)
-  if (ownPath.split(sep).includes('node_modules')) {
-    return { nodeFlags: [], url: new URL('../../dist/cli/session.js', import.meta.url).href }
+/** The QUESTION a parked TASK carries: the provider's own error text — the `errorMessage`
+ *  pi records on a failed reply, or its text content — else a line saying the provider
+ *  stopped the session, so the QUESTION still tells a human why the TASK stopped. */
+function errorTextFrom(message: unknown): string {
+  const errorMessage = (message as { readonly errorMessage?: unknown } | undefined)?.errorMessage
+  if (typeof errorMessage === 'string' && errorMessage !== '') return errorMessage
+  const content = (message as { readonly content?: unknown } | undefined)?.content
+  if (typeof content === 'string' && content !== '') return content
+  if (Array.isArray(content)) {
+    const text = content
+      .filter((block): block is { readonly text: string } =>
+        typeof block === 'object' && block !== null && typeof (block as { readonly text?: unknown }).text === 'string')
+      .map(block => block.text)
+      .join('')
+    if (text !== '') return text
   }
-  return { nodeFlags: ['--experimental-transform-types'], url: new URL('../cli/session.ts', import.meta.url).href }
+  return 'The provider stopped this session on an error.'
 }
 
-/** Starts the TASK's session again from a process of its own: detached, in a process group of
- *  its own, and unref'd, like the settle's reaper — because `startSession` first kills the
- *  TASK's same-named tmux session, which is the very `pi` session asking for the restart.
- *  Answers once the process has started, and rejects when it could not be. */
-function realFireRestart(restart: ReportEnv): Promise<void> {
-  const session = restartSessionModule()
-  return new Promise((resolve, reject) => {
-    const child = spawn('node', [...session.nodeFlags, '--input-type=module', '-e', RESTART_SCRIPT], {
-      cwd: restart.queueRoot,
-      detached: true,
-      stdio: 'ignore',
-      env: {
-        ...process.env,
-        PROOFSPEC_RESTART_SESSION_MODULE: session.url,
-        PROOFSPEC_QUEUE_ROOT: restart.queueRoot,
-        PROOFSPEC_TASK: restart.task,
-      },
-    })
-    child.once('error', reject)
-    child.once('spawn', () => resolve())
-    child.unref()
-  })
+/** The watch's act at the stop for good: when the TASK is `building`, park it for a human —
+ *  the provider's error into the entry's `QUESTION`, then the state word
+ *  `blocked-on-question` — the same park the Claude Code `StopFailure` hook writes
+ *  (`src/mcp/provider-error.ts`). No executor is switched and no session is started: with
+ *  no second harness to fall back to, what runs next is a human's call. The queue entry is
+ *  resolved the way `report_task_state` resolves it, and an unset variable means this
+ *  session is not one the queue started, so nothing is guessed. The QUESTION path mirrors
+ *  `QUEUE_DIR` the way the provider-error entry does (`src/mcp/provider-error.ts`). */
+async function parkOnProviderError(message: unknown): Promise<void> {
+  const envResult = resolveReportEnv(process.env)
+  if (!envResult.ok) return
+  const { queueRoot, task } = envResult.env
+  if ((await readState(queueRoot, task)) !== BUILDING) return
+  await writeFile(join(queueRoot, '.proofspec', 'dispatch', task, 'QUESTION'), errorTextFrom(message))
+  await writeState(queueRoot, task, 'blocked-on-question')
 }
 
 /** Whether a run ended on a provider error: its last message is a reply pi recorded with
@@ -154,19 +141,6 @@ function endedOnProviderError(event: AgentEndEvent): boolean {
   return last.stopReason === 'error'
 }
 
-/** The watch's act at the stop for good: when the TASK is `building`, record claude as its
- *  executor, then fire the restart — the record first, so the start it fires reads claude.
- *  The queue entry is resolved the way `report_task_state` resolves it, and an unset
- *  variable means this session is not one the queue started, so nothing is guessed. */
-async function restartInClaude(fireRestart: FireRestart): Promise<void> {
-  const envResult = resolveReportEnv(process.env)
-  if (!envResult.ok) return
-  const { queueRoot, task } = envResult.env
-  if ((await readState(queueRoot, task)) !== BUILDING) return
-  await writeExecutor(queueRoot, task, 'claude')
-  await fireRestart(envResult.env)
-}
-
 /**
  * The real `pi` extension: registers the four limbs `specs/progress.md` names —
  * `report_task_state` and `report_task_phase` (the words an executor session reports back),
@@ -174,7 +148,7 @@ async function restartInClaude(fireRestart: FireRestart): Promise<void> {
  * move) — so a session tells the queue where it stands without ever needing to know where
  * its own worktree sits relative to the main checkout. An injected core (the MCP server's
  * own, say) makes the two transports answer from one core. Beside them it subscribes the
- * provider-error watch (`restartInClaude`) and the name-kill guard (`./name-kill.ts`).
+ * provider-error watch (`parkOnProviderError`) and the name-kill guard (`./name-kill.ts`).
  */
 export default function progressExtension(pi: ExtensionAPI, injection?: ProgressInjection): void {
   guardNameKill(pi)
@@ -191,16 +165,14 @@ export default function progressExtension(pi: ExtensionAPI, injection?: Progress
 
   // The provider-error watch: `agent_end` says how each run ended, `agent_settled` that pi
   // will not go on by itself. Only the run ending last counts — a failed run pi then retried
-  // past ends again on the retry, clearing the flag before the stop.
-  const injectedRestart = injection === undefined || isToolCore(injection) ? undefined : injection.fireRestart
-  const fireRestart = injectedRestart ?? realFireRestart
-  let lastRunFailed = false
+  // past ends again on the retry, clearing the held reply before the stop.
+  let failedReply: unknown
   pi.on('agent_end', event => {
-    lastRunFailed = endedOnProviderError(event)
+    failedReply = endedOnProviderError(event) ? event.messages.at(-1) : undefined
   })
   pi.on('agent_settled', async () => {
-    if (!lastRunFailed) return
-    await restartInClaude(fireRestart)
+    if (failedReply === undefined) return
+    await parkOnProviderError(failedReply)
   })
 
   const core = resolveCore(injection)
