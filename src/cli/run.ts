@@ -419,15 +419,22 @@ async function reachedBy(options: RunOptions): Promise<ReachedNow | { readonly o
     // from and no scenarios or unmatched runs to cut them for, so the empty fallback is never
     // reached — but it still has removed lines to account for below, so this cannot skip it.
     const lines = read.lines.get(file.path) ?? []
-    for (const scenario of hit.scenarios) reached(found, scenario).scenarios.push(withSource(scenario, lines))
+    const before =
+      file.changed.kind === 'new-file' || file.changed.removed.length === 0
+        ? []
+        : await scenariosBefore({ file: file.path, ranges: file.changed.removed }, { base: diff.base, cwd: options.cwd })
+    const touchedNow = withDeletions(hit.scenarios, { before, sites: here })
+    for (const scenario of touchedNow) reached(found, scenario).scenarios.push(withSource(scenario, lines))
     if (!skipUnmatched) {
       const runs = hit.unmatched.map(range => ({ file: file.path, ...range, source: sourceOf(lines, range) }))
       unmatched.push(...runs.filter(saysSomething))
     }
 
-    if (file.changed.kind === 'new-file' || file.changed.removed.length === 0) continue
-    const removed = await removedScenarios({ file: file.path, ranges: file.changed.removed }, { base: diff.base, cwd: options.cwd, proven })
-    for (const was of removed) reached(found, was).gone.push({ scenario: was.scenario, file: was.file })
+    for (const was of before) {
+      // One that merely moved is still proven somewhere, so it is not gone.
+      if (proven.has(identityKey(was))) continue
+      reached(found, was).gone.push({ scenario: was.scenario, file: was.file })
+    }
   }
 
   // The second axis. The diff above reads the tests; this reads where the vocabulary lives,
@@ -585,8 +592,7 @@ function reopenedInto(
   }
 
   // The proving lines, as they stand, so the reviewer judges the claim against its evidence
-  // in one read. A single line at the site's own test reaches exactly its proof, the same
-  // match the first axis makes — the halves are `locate`'s to name, not this file's.
+  // in one read.
   const site = from.sites.find(
     one =>
       one.capability === promise.capability &&
@@ -594,10 +600,7 @@ function reopenedInto(
       one.scenario === promise.scenario,
   )
   if (site === undefined) return
-  const hit = scenariosTouched(
-    from.sites.filter(one => one.file === site.file),
-    [{ from: site.line, to: site.line }],
-  ).scenarios.find(one => one.scenario === promise.scenario)
+  const hit = scenarioAt(site, from.sites.filter(one => one.file === site.file))
   if (hit === undefined) return
   const lines = from.testLines.get(site.file) ?? []
   group.scenarios.push({
@@ -903,23 +906,53 @@ function provenBy(
 const WHOLE_FILE: LineRange = { from: 1, to: Number.MAX_SAFE_INTEGER }
 
 /**
- * The scenarios the deleted lines used to prove and nothing proves now. The base revision is
- * the only record of them, so the old file is read back and scanned; a scenario that merely
- * moved is still proven somewhere and is not reported gone.
+ * The scenarios the removed lines belonged to. The base revision is the only record of whose
+ * lines they were, so the old file is read back and scanned.
  */
-async function removedScenarios(
-  deleted: { readonly file: string; readonly ranges: readonly LineRange[] },
-  against: {
-    readonly base: string
-    readonly cwd: string
-    readonly proven: ReadonlySet<string>
-  },
+async function scenariosBefore(
+  removed: { readonly file: string; readonly ranges: readonly LineRange[] },
+  against: { readonly base: string; readonly cwd: string },
 ): Promise<readonly TouchedScenario[]> {
-  const before = await readFileAt({ cwd: against.cwd, rev: against.base, path: deleted.file })
+  const before = await readFileAt({ cwd: against.cwd, rev: against.base, path: removed.file })
   if (before === undefined) return []
-  const was = scanSource(before, { file: deleted.file }).sites
-  return scenariosTouched(was, deleted.ranges).scenarios.filter(
-    scenario => !against.proven.has(identityKey(scenario)),
+  return scenariosTouched(scanSource(before, { file: removed.file }).sites, removed.ranges).scenarios
+}
+
+/**
+ * The scenarios a change touched in one file, with those it only deleted lines from. Such a
+ * change has no line on the new side to match, so the lines as they stand cannot show it: a
+ * proof that lost an assertion would pass as untouched.
+ *
+ * A scenario that left this file is not added here. It is gone, or it is proven in another
+ * file, whose own new lines reach it.
+ */
+function withDeletions(
+  touchedNow: readonly TouchedScenario[],
+  from: { readonly before: readonly TouchedScenario[]; readonly sites: readonly ProofSite[] },
+): readonly TouchedScenario[] {
+  const was = new Map(from.before.map(one => [identityKey(one), one.changed]))
+  const widened = touchedNow.map(one => {
+    const before = was.get(identityKey(one))
+    return before === undefined || before === one.changed ? one : { ...one, changed: 'both' as const }
+  })
+
+  const matched = new Set(touchedNow.map(identityKey))
+  const onlyDeletedFrom = from.sites.filter(hasCapability).flatMap(site => {
+    const changed = was.get(identityKey(site))
+    if (changed === undefined || matched.has(identityKey(site))) return []
+    const now = scenarioAt(site, from.sites)
+    return now === undefined ? [] : [{ ...now, changed }]
+  })
+  return [...widened, ...onlyDeletedFrom]
+}
+
+/**
+ * One site's scenario as it stands, claim and proving lines. A single line at the site's own
+ * test reaches exactly its proof — the halves are `locate`'s to name, not this file's.
+ */
+function scenarioAt(site: ProofSite, fileSites: readonly ProofSite[]): TouchedScenario | undefined {
+  return scenariosTouched(fileSites, [{ from: site.line, to: site.line }]).scenarios.find(
+    one => one.requirement === site.requirement && one.scenario === site.scenario,
   )
 }
 

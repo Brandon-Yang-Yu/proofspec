@@ -202,10 +202,14 @@ not a git repository, or a revision it cannot resolve — SHALL exit the cannot-
 - "A changed file that cannot be read back cannot run" → tests/cli/touched.test.ts
 - "A changed run that is nothing but blank lines is not reported" → tests/cli/touched.test.ts
 - "A directory that is not a git repository cannot run" → tests/cli/touched.test.ts
+- "A line deleted from a PROOF reaches the scenario it proved" → tests/cli/touched.test.ts
+- "A line deleted outside every PROOF reaches no scenario" → tests/cli/touched.test.ts
 - "A main with no configured upstream measures from where origin stands" → tests/cli/touched.test.ts
 - "A requirement no CAPABILITY_FILE declares carries no prose" → tests/cli/touched.test.ts
 - "A revision given on the command line replaces the branch point" → tests/cli/touched.test.ts
 - "A scenario proven inside a shared test carries every run of lines that prove it" → tests/cli/touched.test.ts
+- "A step deleted beside an edited PROOF says both changed" → tests/cli/touched.test.ts
+- "A step deleted from the Gherkin says the CLAIM changed" → tests/cli/touched.test.ts
 - "A test file not yet added to git is counted" → tests/cli/touched.test.ts
 - "A touched scenario carries the source of the lines that prove it" → tests/cli/touched.test.ts
 - "On main the default base is where main's upstream stands" → tests/cli/touched.test.ts
