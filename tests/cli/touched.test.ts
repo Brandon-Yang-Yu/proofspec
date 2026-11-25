@@ -274,6 +274,76 @@ it('names a proof the change removed', async () => {
 })
 
 // Requirement: A command says which scenarios a change touched
+// Scenario: A line deleted from a PROOF reaches the scenario it proved
+// GIVEN a change that only deletes an assertion from a PROOF that still stands
+// WHEN the touched command runs, and then that requirement is asked for in full
+// THEN the scenario is named with its PROOF changed and waits to be judged, because a test that
+//      lost an assertion may no longer prove what its CLAIM says
+it('reaches a scenario whose proof only lost a line', async () => {
+  const weakened = testFile([FIRST, SECOND])
+  const full = weakened.replace('  expect(true).toBe(true)', '  expect(1 + 1).toBe(2)\n  expect(true).toBe(true)')
+  const repo = await makeGitRepo({ ...inSync(), [TEST_PATH]: full })
+  await repo.write(TEST_PATH, weakened)
+
+  const summary = summaryOf(await touched({ cwd: repo.root }))
+  const report = await requirementIn(repo.root)
+
+  expect(summary.requirements).toEqual([
+    { key: KEY, capability: CAPABILITY, requirement: REQUIREMENT, scenarios: 1, gone: 0, pending: 1 },
+  ])
+  expect(scenariosOf(report).map(one => [one.scenario, one.changed])).toEqual([[FIRST, 'proof']])
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: A step deleted from the Gherkin says the CLAIM changed
+// GIVEN a change that only deletes a step from the Gherkin above a PROOF
+// WHEN that requirement is asked for in full
+// THEN the scenario is named with its CLAIM changed, because a PROMISE with a step fewer says
+//      something else
+it('says the claim changed when a step was only deleted', async () => {
+  const shorter = testFile([FIRST, SECOND])
+  const full = shorter.replace('// THEN the demonstrated', '// GIVEN a step\n// THEN the demonstrated')
+  const repo = await makeGitRepo({ ...inSync(), [TEST_PATH]: full })
+  await repo.write(TEST_PATH, shorter)
+
+  const report = await requirementIn(repo.root)
+
+  expect(scenariosOf(report).map(one => [one.scenario, one.changed])).toEqual([[FIRST, 'claim']])
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: A step deleted beside an edited PROOF says both changed
+// GIVEN a change that deletes a step from the Gherkin and rewrites a line of the PROOF below it
+// WHEN that requirement is asked for in full
+// THEN the scenario is named once, with both its CLAIM and its PROOF changed
+it('says both changed when a step was deleted and the proof edited', async () => {
+  const full = testFile([FIRST, SECOND]).replace('// THEN the demonstrated', '// GIVEN a step\n// THEN the demonstrated')
+  const repo = await makeGitRepo({ ...inSync(), [TEST_PATH]: full })
+  await repo.write(TEST_PATH, bodyEdited())
+
+  const report = await requirementIn(repo.root)
+
+  expect(scenariosOf(report).map(one => [one.scenario, one.changed])).toEqual([[FIRST, 'both']])
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: A line deleted outside every PROOF reaches no scenario
+// GIVEN a change that only deletes a helper standing between two PROOF in a test file
+// WHEN the touched command runs
+// THEN no requirement is named, because neither PROOF lost a line
+it('reaches no scenario when the deleted line was outside every proof', async () => {
+  const without = testFile([FIRST, SECOND])
+  const helped = without.replace('})\n//', '})\n\nconst helper = 1\n\n//')
+  const repo = await makeGitRepo({ ...inSync(), [TEST_PATH]: helped })
+  await repo.write(TEST_PATH, without)
+
+  const summary = summaryOf(await touched({ cwd: repo.root }))
+
+  expect(helped).not.toBe(without)
+  expect(summary.requirements).toEqual([])
+})
+
+// Requirement: A command says which scenarios a change touched
 // Scenario: The lines that prove nothing are counted in the work list and asked for on their own
 // GIVEN a change to a helper file beside the tests, which no PROOF owns
 // WHEN the touched command runs, and then those lines are asked for
