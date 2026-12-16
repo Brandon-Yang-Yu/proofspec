@@ -222,8 +222,9 @@ export async function listTmuxSessions(queueRoot: string): Promise<readonly stri
  *  start commands use, so what is counted is what this tool started, repo by repo — or the
  *  one `PROOFSPEC_TMUX_SOCKET` names instead. A server with no sessions — or no server
  *  standing at all — answers zero: that is tmux's own reading of "nothing runs there", not
- *  a failure to count. `counts` narrows the count to the sessions whose names it accepts. */
-export async function liveSessionCount(queueRoot: string, counts: (task: string) => boolean = () => true): Promise<number> {
+ *  a failure to count. `counts` names the sessions to count. It is required so
+ *  that wiring which drops it does not compile: the shares would then count each other. */
+export async function liveSessionCount(queueRoot: string, counts: (task: string) => boolean): Promise<number> {
   const listing = await runForOutput(listSessionsOn(tmuxSocket(queueRoot)))
   if (listing === undefined) return 0
   return parseSessionNames(listing).filter(counts).length

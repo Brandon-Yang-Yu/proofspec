@@ -516,7 +516,7 @@ fall behind or differ, so reading it would let two places hold two different set
 - "A key holding a value it cannot use takes its default, the other keys keep their values" → tests/cli/config.test.ts
 - "A key missing from the settings file takes its default, the others keep their values" → tests/cli/config.test.ts
 - "A session finds the settings file through the queue root it is handed" → tests/cli/config.test.ts
-- "A settings file holding all five keys decides every setting" → tests/cli/config.test.ts
+- "A settings file holding all six keys decides every setting" → tests/cli/config.test.ts
 - "A settings file that is not valid JSON fails the command reading it, naming the file" → tests/cli/config.test.ts
 - "A testRefactorSessions that leaves either kind of TASK no session is not used" → tests/cli/config.test.ts
 - "Setting the old environment variables changes nothing" → tests/cli/config.test.ts

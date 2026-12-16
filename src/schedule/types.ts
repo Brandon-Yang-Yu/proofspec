@@ -67,8 +67,8 @@ export type ScheduleActions = {
   readonly startSession?: (task: string) => Promise<void>
   /** How many executor sessions stand live on the dedicated tmux server, asked of the server
    * itself — the one source the pass trusts, keeping no count of its own to drift. A session
-   * carries its TASK's name; `counts` names the sessions to count, every one when not given. */
-  readonly countSessions?: (counts?: (task: string) => boolean) => Promise<number>
+   * carries its TASK's name; `counts` names the sessions to count. */
+  readonly countSessions?: (counts: (task: string) => boolean) => Promise<number>
   readonly judge?: (input: RelationshipJudgeInput) => Promise<JudgeVerdict>
   readonly notifyHuman?: (relationship: Relationship) => Promise<void>
 }

@@ -376,15 +376,16 @@ async function settingsReadFrom(contents: Readonly<Record<string, unknown>>) {
   return readSettings(repo.root)
 }
 
-/** Proves every one of a file's five settings on a real surface: the session start command
+/** Proves every one of a file's six settings on a real surface: the session start command
  *  runs its executor (claude), touched measures from its baseBranch (bDev), the judge runs its
- *  judgeBin and waits its judgeTimeoutMs, and a pass starts at most its maxSessions — two, below the five ready TASKs
- *  and below the default four, so exactly two start and three are deferred: a pass that
- *  ignored the bound would start all five, and one on the default would start four. */
+ *  judgeBin and waits its judgeTimeoutMs, and a pass starts at most its maxSessions
+ *  less its testRefactorSessions — two less one, so one of the five ready TASKs starts, none of
+ *  them a test refactor: a pass that ignored the split would start two, and one on the default
+ *  maxSessions would start three. */
 async function expectEverySettingFromFile(): Promise<void> {
   const dir = await standInDir()
   const fileBin = await standIn(dir, 'file-bin', 'exec sleep 5')
-  const settings = { executor: 'claude', baseBranch: 'bDev', judgeBin: fileBin, judgeTimeoutMs: FILE_TIMEOUT_MS, maxSessions: 2 }
+  const settings = { executor: 'claude', baseBranch: 'bDev', judgeBin: fileBin, judgeTimeoutMs: FILE_TIMEOUT_MS, maxSessions: 2, testRefactorSessions: 1 }
 
   expect(await executorStartedUnder(settings)).toBe('claude')
   expect(await branchTouchedMeasuredFrom(settings)).toBe('bDev')
@@ -404,21 +405,22 @@ async function expectEverySettingFromFile(): Promise<void> {
   // load; the bound still sits below twice the file's value.
   expect(judged.elapsedMs).toBeLessThan(FILE_TIMEOUT_MS + 1000)
 
-  expect(await sessionsAPassStartsUnder(settings)).toEqual({ started: ['a', 'b'], deferred: ['c', 'd', 'e'] })
+  expect(await sessionsAPassStartsUnder(settings)).toEqual({ started: ['a'], deferred: ['b', 'c', 'd', 'e'] })
 }
 
 // Requirement: Project settings are read from one file at the queue root
-// Scenario: A settings file holding all five keys decides every setting
+// Scenario: A settings file holding all six keys decides every setting
 // GIVEN a settings file at the queue root naming an executor, a baseBranch, a judgeBin, a
-//      judgeTimeoutMs, and a maxSessions
+//      judgeTimeoutMs, a maxSessions, and a testRefactorSessions
 // WHEN the tools read their settings
 // THEN every setting is the file's — a session runs the named executor, the queue measures
 //      against the named branch, the judge runs the named program and waits the named number
-//      of milliseconds, and a pass starts at most the named number of sessions
-it('answers every setting from a file holding all five keys', async () => {
+//      of milliseconds, and a pass starts at most the named number of sessions, less the
+//      named number kept for test refactors when no ready TASK is one
+it('answers every setting from a file holding all six keys', async () => {
   await expectEverySettingFromFile()
 
-  const fileSettings = { executor: 'claude', baseBranch: 'bDev', judgeBin: 'claude', judgeTimeoutMs: 45_000, maxSessions: 7 }
+  const fileSettings = { executor: 'claude', baseBranch: 'bDev', judgeBin: 'claude', judgeTimeoutMs: 45_000, maxSessions: 7, testRefactorSessions: 3 }
   expect(await settingsReadFrom(fileSettings)).toEqual({ ok: true, settings: fileSettings })
 }, 30_000)
 
@@ -447,47 +449,48 @@ it('answers the default for every key when no settings file stands at the queue 
 
 // Requirement: Project settings are read from one file at the queue root
 // Scenario: A key missing from the settings file takes its default, the others keep their values
-// GIVEN a settings file at the queue root naming four of the five keys and naming no baseBranch
+// GIVEN a settings file at the queue root naming five of the six keys and naming no baseBranch
 // WHEN the tools read their settings
-// THEN the base branch is main — the missing key's default — and the four named keys keep
+// THEN the base branch is main — the missing key's default — and the five named keys keep
 //      the file's values
 it('answers the missing key\'s default while the named keys keep the file\'s values', async () => {
-  expect(await settingsReadFrom({ executor: 'claude', judgeBin: 'claude', judgeTimeoutMs: 45_000, maxSessions: 7 })).toEqual({
+  expect(await settingsReadFrom({ executor: 'claude', judgeBin: 'claude', judgeTimeoutMs: 45_000, maxSessions: 7, testRefactorSessions: 3 })).toEqual({
     ok: true,
-    settings: { executor: 'claude', baseBranch: 'main', judgeBin: 'claude', judgeTimeoutMs: 45_000, maxSessions: 7 },
+    settings: { executor: 'claude', baseBranch: 'main', judgeBin: 'claude', judgeTimeoutMs: 45_000, maxSessions: 7, testRefactorSessions: 3 },
   })
 })
 
 // Requirement: Project settings are read from one file at the queue root
 // Scenario: A testRefactorSessions that leaves either kind of TASK no session is not used
-// GIVEN settings files with four sessions whose testRefactorSessions is in turn one, three,
-//      four, five, zero, a fraction, and a word
+// GIVEN settings files with six sessions whose testRefactorSessions is in turn one, five, six,
+//      and seven
 // WHEN the tools read their settings
-// THEN one and three are used, and every other value reads as no split at all
+// THEN one and five are used, and six and seven each read as no split at all
 it('uses a testRefactorSessions only when both kinds of TASK keep a session', async () => {
   const shareReadFrom = async (value: unknown) => {
-    const read = await settingsReadFrom({ maxSessions: 4, testRefactorSessions: value })
+    const read = await settingsReadFrom({ maxSessions: 6, testRefactorSessions: value })
     if (!read.ok) throw new Error(read.reason)
     return read.settings.testRefactorSessions
   }
 
   expect(await shareReadFrom(1)).toBe(1)
-  expect(await shareReadFrom(3)).toBe(3)
-  for (const value of [4, 5, 0, 1.5, 'two']) expect(await shareReadFrom(value), String(value)).toBeUndefined()
+  expect(await shareReadFrom(5)).toBe(5)
+  for (const value of [6, 7]) expect(await shareReadFrom(value), String(value)).toBeUndefined()
 })
 
 // Requirement: Project settings are read from one file at the queue root
 // Scenario: A key holding a value it cannot use takes its default, the other keys keep their values
 // GIVEN a settings file whose executor is neither pi nor claude, and, one at a time, a settings
 //      file whose baseBranch is not a non-empty string, one whose maxSessions is not a positive
-//      number, and one whose judgeTimeoutMs is not a positive number
+//      number, one whose judgeTimeoutMs is not a positive number, and one whose
+//      testRefactorSessions is not a whole number of at least one
 // WHEN the tools read their settings
 // THEN in each case that one key takes its default and the file's other keys keep their values
 it('answers a key\'s default when its value is unusable, keeping the file\'s other values', async () => {
   // Every key named with a usable value no default shares, so a key that fell back is told
   // apart from one that kept the file's value — and one unusable value per file.
-  const usable = { executor: 'claude', baseBranch: 'bDev', judgeBin: 'claude', judgeTimeoutMs: 45_000, maxSessions: 7 } as const
-  const defaults = { executor: 'pi', baseBranch: 'main', judgeBin: 'pi', judgeTimeoutMs: DEFAULT_JUDGE_TIMEOUT_MS, maxSessions: DEFAULT_MAX_SESSIONS } as const
+  const usable = { executor: 'claude', baseBranch: 'bDev', judgeBin: 'claude', judgeTimeoutMs: 45_000, maxSessions: 7, testRefactorSessions: 3 } as const
+  const defaults = { executor: 'pi', baseBranch: 'main', judgeBin: 'pi', judgeTimeoutMs: DEFAULT_JUDGE_TIMEOUT_MS, maxSessions: DEFAULT_MAX_SESSIONS, testRefactorSessions: undefined } as const
   const unusable: ReadonlyArray<readonly [keyof typeof usable, unknown]> = [
     // An executor naming an agent that is neither pi nor claude, and one that is no name at all.
     ['executor', 'codex'],
@@ -503,6 +506,10 @@ it('answers a key\'s default when its value is unusable, keeping the file\'s oth
     ['judgeTimeoutMs', 0],
     ['judgeTimeoutMs', -500],
     ['judgeTimeoutMs', 'soon'],
+    // A testRefactorSessions that is zero, a fraction, or not a number.
+    ['testRefactorSessions', 0],
+    ['testRefactorSessions', 1.5],
+    ['testRefactorSessions', 'two'],
   ]
 
   for (const [key, value] of unusable) {
@@ -840,7 +847,7 @@ it('reads the settings at the queue root a session is handed, never the copy in 
 
 // Requirement: Project settings are read from one file at the queue root
 // Scenario: Setting the old environment variables changes nothing
-// GIVEN a settings file at the queue root naming all five keys, and each of
+// GIVEN a settings file at the queue root naming all six keys, and each of
 //      PROOFSPEC_EXECUTOR, PROOFSPEC_BASE_BRANCH, PROOFSPEC_JUDGE_BIN,
 //      PROOFSPEC_JUDGE_TIMEOUT_MS, and PROOFSPEC_MAX_SESSIONS set to a different value
 // WHEN the tools read their settings
@@ -852,7 +859,7 @@ it('answers the file\'s settings — or the defaults — never the old environme
   const envBins = await standInDir()
   const envBin = await standIn(envBins, 'env-bin', 'echo RESOLVED')
 
-  // With a file naming all five keys, every variable set to a value the file contradicts —
+  // With a file naming all six keys, every variable set to a value the file contradicts —
   // pi against the file's claude, trunk against bDev, a 100ms wait against the file's FILE_TIMEOUT_MS,
   // and a bound of three against two.
   process.env.PROOFSPEC_EXECUTOR = 'pi'

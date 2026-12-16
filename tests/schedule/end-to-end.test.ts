@@ -736,7 +736,8 @@ it('takes the live count fresh at each dispatch decision within one pass', async
 })
 
 /** A queue of ready TASKs under `settings`, the `refactors` among them marked by their intent
- *  doc, and a server whose sessions are `live` plus whatever the pass starts. */
+ *  doc's first line — every doc also holds that line lower down, where it marks nothing — and a
+ *  server whose sessions are `live` plus whatever the pass starts. */
 async function passOver(input: {
   readonly settings: Readonly<Record<string, number>>
   readonly refactors: readonly string[]
@@ -748,7 +749,7 @@ async function passOver(input: {
   for (const task of [...input.refactors, ...input.others]) {
     await enterTask(repo, task, { edit: 'specs/cli.md' })
     const kind = input.refactors.includes(task) ? 'Kind: test-refactor\n\n' : ''
-    await repo.write(`.proofspec/dispatch/${task}/INTENT`, `${kind}# ${task}\n\nNot a Kind: test-refactor line.\n`)
+    await repo.write(`.proofspec/dispatch/${task}/INTENT`, `${kind}# ${task}\n\nKind: test-refactor\n`)
     await repo.write(`.proofspec/dispatch/${task}/MANIFEST`, JSON.stringify({ intentRef: 'INTENT', branch: `work/${task}` }))
     if (input.live.includes(task)) await repo.write(`.proofspec/dispatch/${task}/state`, 'building')
   }
@@ -757,7 +758,7 @@ async function passOver(input: {
     cwd: repo.root,
     schedule: fakeActions({
       startSession: async task => { sessions.push(task) },
-      countSessions: async (counts = () => true) => sessions.filter(counts).length,
+      countSessions: async counts => sessions.filter(counts).length,
     }),
   }))
 }
