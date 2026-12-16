@@ -1116,6 +1116,26 @@ it('asks the dedicated server for the live count by its own -L socket, never the
   expect(tmuxListSessionsCommand(queueRoot)).toEqual({ command: 'tmux', args: ['-L', 'proofspec-test-run-42', 'list-sessions'] })
 })
 
+// Requirement: Test-refactor TASKs and other TASKs keep separate shares of the sessions
+// Scenario: The live count can be narrowed to the sessions of chosen TASKs
+// GIVEN a real throwaway tmux server holding sessions named for two TASKs
+// WHEN the live count is asked for one of those TASKs alone
+// THEN it answers one
+it('narrows the live count to the sessions it is asked about', async () => {
+  const socket = 'proofspec-test-session-share'
+  process.env.PROOFSPEC_TMUX_SOCKET = socket
+  const tmux = (args: readonly string[]) => execFileAsync('tmux', ['-L', socket, ...args])
+  await tmux(['kill-server']).catch(() => {})
+  try {
+    await tmux(['new-session', '-d', '-s', 'one', 'sleep', '60'])
+    await tmux(['new-session', '-d', '-s', 'two', 'sleep', '60'])
+
+    await expect(liveSessionCount('/repo', task => task === 'two')).resolves.toBe(1)
+  } finally {
+    await tmux(['kill-server']).catch(() => {})
+  }
+})
+
 // Requirement: No executor session starts once the live-session bound is reached
 // Scenario: The live count reads the sessions standing on the server itself, answering zero when none stand
 // GIVEN a real throwaway tmux server holding two sessions, then one, then none at all

@@ -193,6 +193,29 @@ four real sessions on the repo's own server.
 - "The live-session bound is four by default" → tests/schedule/bound.test.ts
 <!-- /scenarios -->
 
+### Requirement: Test-refactor TASKs and other TASKs keep separate shares of the sessions
+
+A test-refactor TASK is one whose intent doc has `Kind: test-refactor` as its first line. It
+moves tests and changes no behavior. When the settings file holds `testRefactorSessions`,
+that many of the `maxSessions` sessions SHALL be kept for test-refactor TASKs, and the rest
+SHALL be kept for every other TASK. A scheduling pass SHALL weigh a ready TASK only against
+the live sessions of its own share. Neither share SHALL lend a free session to the other.
+When the file holds no `testRefactorSessions`, all TASKs SHALL share one pool.
+
+Test refactors matter but can wait, and one can hold its session for a day or more. In one
+shared pool they fill every session, and the other TASKs wait behind them. A share that
+lent out its free session would not get it back for that same day, so the shares do not
+lend. A live session whose TASK is no longer on the queue counts against the other TASKs'
+share, so every session is counted once.
+
+<!-- scenarios: generated -->
+- "A live session whose TASK left the queue counts against the other TASKs' share" → tests/schedule/end-to-end.test.ts
+- "A share with a free session does not lend it to the other kind" → tests/schedule/end-to-end.test.ts
+- "Each kind of TASK fills its own share and no more" → tests/schedule/end-to-end.test.ts
+- "The live count can be narrowed to the sessions of chosen TASKs" → tests/schedule/session.test.ts
+- "With no testRefactorSessions, all TASKs share one pool" → tests/schedule/end-to-end.test.ts
+<!-- /scenarios -->
+
 ### Requirement: The bare CLI's startSession opens the TASK's own worktree and starts the TASK's harness there, headed
 
 The bare CLI's `startSession` action SHALL read the ready TASK's own MANIFEST for its

@@ -1,5 +1,5 @@
 import { settingsOf } from '../settings.ts'
-import type { SettingsSource } from '../settings.ts'
+import type { Settings, SettingsSource } from '../settings.ts'
 
 /**
  * Requirement: No executor session starts once the live-session bound is reached
@@ -14,4 +14,31 @@ import type { SettingsSource } from '../settings.ts'
  */
 export function maxSessionsFrom(source: SettingsSource): number {
   return settingsOf(source).maxSessions
+}
+
+/** The sessions one ready TASK is weighed against: how many may stand, and which count. */
+export type SessionLane = { readonly bound: number; readonly counts: (task: string) => boolean }
+
+/**
+ * Requirement: Test-refactor TASKs and other TASKs keep separate shares of the sessions
+ *
+ * A live session whose TASK is not in `testRefactors` counts against the other TASKs' share,
+ * so a session this pass cannot place is still counted somewhere.
+ */
+export function sessionLaneFor(input: {
+  readonly task: string
+  readonly settings: Settings
+  readonly testRefactors: ReadonlySet<string>
+}): SessionLane {
+  const { task, settings, testRefactors } = input
+  const share = settings.testRefactorSessions
+  if (share === undefined) return { bound: maxSessionsFrom(settings), counts: () => true }
+  if (testRefactors.has(task)) return { bound: share, counts: live => testRefactors.has(live) }
+  return { bound: maxSessionsFrom(settings) - share, counts: live => !testRefactors.has(live) }
+}
+
+/** Whether an intent doc's first line marks its TASK as a test refactor — the same line the
+ *  executor reads to pick its flow. */
+export function isTestRefactor(intent: string | undefined): boolean {
+  return intent?.split('\n', 1)[0]?.trim() === 'Kind: test-refactor'
 }

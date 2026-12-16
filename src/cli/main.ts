@@ -52,7 +52,8 @@ Commands:
            judgeTimeoutMs (60000 by default); and
            one it cannot resolve is reported to stderr naming both TASKs and how
            to rule on it. No session starts once the live-session bound is reached (the
-           settings file's maxSessions, four by default). An embedder passing RunOptions may
+           settings file's maxSessions, four by default, split by its testRefactorSessions
+           when the file names one). An embedder passing RunOptions may
            still override any of the actions.
   docket   One glance at the queue: a row per TASK in the conventional queue directory — its own
            state word, how long it has stood there, when its session last moved, and whether
@@ -73,6 +74,9 @@ Settings:
   judgeBin        The program the judge runs (default: pi)
   judgeTimeoutMs  How long the judge waits for an answer (default: 60000)
   maxSessions     How many executor sessions may run at once (default: 4)
+  testRefactorSessions
+                  How many of those are kept for TASKs whose intent doc starts with
+                  "Kind: test-refactor"; the rest are every other TASK's (default: no split)
 
 Options:
   --specs <dir>   Where the capability files live (default: specs)
@@ -178,7 +182,7 @@ const options: RunOptions = {
   // The bare command line's own real actions — see the `schedule` usage text above.
   schedule: {
     startSession: task => tmuxStartSession(process.cwd(), task),
-    countSessions: () => liveSessionCount(process.cwd()),
+    countSessions: counts => liveSessionCount(process.cwd(), counts),
     judge: piJudge(),
     notifyHuman: stderrNotifyHuman(),
   },

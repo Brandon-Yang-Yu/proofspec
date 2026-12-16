@@ -735,6 +735,95 @@ it('takes the live count fresh at each dispatch decision within one pass', async
   expect(asked).toBe(4)
 })
 
+/** A queue of ready TASKs under `settings`, the `refactors` among them marked by their intent
+ *  doc, and a server whose sessions are `live` plus whatever the pass starts. */
+async function passOver(input: {
+  readonly settings: Readonly<Record<string, number>>
+  readonly refactors: readonly string[]
+  readonly others: readonly string[]
+  readonly live: readonly string[]
+}): Promise<SchedulePlan> {
+  const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
+  await repo.write('.proofspec/config.json', JSON.stringify(input.settings))
+  for (const task of [...input.refactors, ...input.others]) {
+    await enterTask(repo, task, { edit: 'specs/cli.md' })
+    const kind = input.refactors.includes(task) ? 'Kind: test-refactor\n\n' : ''
+    await repo.write(`.proofspec/dispatch/${task}/INTENT`, `${kind}# ${task}\n\nNot a Kind: test-refactor line.\n`)
+    await repo.write(`.proofspec/dispatch/${task}/MANIFEST`, JSON.stringify({ intentRef: 'INTENT', branch: `work/${task}` }))
+    if (input.live.includes(task)) await repo.write(`.proofspec/dispatch/${task}/state`, 'building')
+  }
+  const sessions = [...input.live]
+  return planOf(await schedule({
+    cwd: repo.root,
+    schedule: fakeActions({
+      startSession: async task => { sessions.push(task) },
+      countSessions: async (counts = () => true) => sessions.filter(counts).length,
+    }),
+  }))
+}
+
+// Requirement: Test-refactor TASKs and other TASKs keep separate shares of the sessions
+// Scenario: Each kind of TASK fills its own share and no more
+// GIVEN four sessions of which two are kept for test refactors, and three ready TASKs of each kind
+// WHEN a scheduling pass runs
+// THEN two of each kind start, and the third of each kind is deferred
+it('starts each kind of TASK up to its own share', async () => {
+  const plan = await passOver({
+    settings: { maxSessions: 4, testRefactorSessions: 2 },
+    refactors: ['a1', 'a2', 'a3'],
+    others: ['b1', 'b2', 'b3'],
+    live: [],
+  })
+
+  expect(plan.started).toEqual(['a1', 'a2', 'b1', 'b2'])
+  expect(plan.deferred).toEqual(['a3', 'b3'])
+})
+
+// Requirement: Test-refactor TASKs and other TASKs keep separate shares of the sessions
+// Scenario: A share with a free session does not lend it to the other kind
+// GIVEN one kind's share full of live sessions, the other kind's share empty, and one more
+//      ready TASK of the full kind — for each of the two kinds
+// WHEN a scheduling pass runs
+// THEN the ready TASK is deferred
+it('does not lend a free session across shares', async () => {
+  const settings = { maxSessions: 4, testRefactorSessions: 1 }
+
+  const refactorsFull = await passOver({ settings, refactors: ['a1', 'a2'], others: [], live: ['a1'] })
+  expect(refactorsFull).toMatchObject({ started: [], deferred: ['a2'] })
+
+  const othersFull = await passOver({ settings, refactors: [], others: ['b1', 'b2', 'b3', 'b4'], live: ['b1', 'b2', 'b3'] })
+  expect(othersFull).toMatchObject({ started: [], deferred: ['b4'] })
+})
+
+// Requirement: Test-refactor TASKs and other TASKs keep separate shares of the sessions
+// Scenario: A live session whose TASK left the queue counts against the other TASKs' share
+// GIVEN two sessions, one kept for test refactors, a live session whose TASK is not on the
+//      queue, and one ready TASK of each kind
+// WHEN a scheduling pass runs
+// THEN the test refactor starts and the other TASK is deferred
+it('counts a session with no queue entry against the other TASKs', async () => {
+  const plan = await passOver({
+    settings: { maxSessions: 2, testRefactorSessions: 1 },
+    refactors: ['a1'],
+    others: ['b1'],
+    live: ['gone'],
+  })
+
+  expect(plan).toMatchObject({ started: ['a1'], deferred: ['b1'] })
+})
+
+// Requirement: Test-refactor TASKs and other TASKs keep separate shares of the sessions
+// Scenario: With no testRefactorSessions, all TASKs share one pool
+// GIVEN a settings file with two sessions and no testRefactorSessions, two ready test
+//      refactors, and one other ready TASK
+// WHEN a scheduling pass runs
+// THEN the two test refactors take both sessions and the other TASK is deferred
+it('shares one pool when the settings file names no split', async () => {
+  const plan = await passOver({ settings: { maxSessions: 2 }, refactors: ['a1', 'a2'], others: ['b1'], live: [] })
+
+  expect(plan).toMatchObject({ started: ['a1', 'a2'], deferred: ['b1'] })
+})
+
 // Requirement: No executor session starts once the live-session bound is reached
 // Scenario: A ready TASK with no countSessions action given cannot run the pass
 // GIVEN a queued, ready TASK

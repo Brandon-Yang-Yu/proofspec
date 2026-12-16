@@ -33,6 +33,9 @@ export type Settings = {
   readonly judgeBin: string
   readonly judgeTimeoutMs: number
   readonly maxSessions: number
+  /** How many of `maxSessions` are kept for test-refactor TASKs, the rest being every other
+   *  TASK's. Undefined when the sessions are one shared pool. */
+  readonly testRefactorSessions: number | undefined
 }
 
 export type SettingsRead = { readonly ok: true; readonly settings: Settings } | { readonly ok: false; readonly reason: string }
@@ -84,12 +87,14 @@ export function settingsOf(source: SettingsSource): Settings {
 }
 
 function settingsFrom(file: Readonly<Record<string, unknown>>): Settings {
+  const maxSessions = positiveNumber(file['maxSessions']) ?? DEFAULT_MAX_SESSIONS
   return {
     executor: file['executor'] === 'pi' || file['executor'] === 'claude' ? file['executor'] : DEFAULT_EXECUTOR,
     baseBranch: nonEmptyString(file['baseBranch']) ?? DEFAULT_BASE_BRANCH,
     judgeBin: nonEmptyString(file['judgeBin']) ?? DEFAULT_JUDGE_BIN,
     judgeTimeoutMs: positiveNumber(file['judgeTimeoutMs']) ?? DEFAULT_JUDGE_TIMEOUT_MS,
-    maxSessions: positiveNumber(file['maxSessions']) ?? DEFAULT_MAX_SESSIONS,
+    maxSessions,
+    testRefactorSessions: shareOf(maxSessions, file['testRefactorSessions']),
   }
 }
 
@@ -102,6 +107,13 @@ function nonEmptyString(value: unknown): string | undefined {
  *  `execFile` arms its timeout only when it is greater than zero. */
 function positiveNumber(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+}
+
+/** A share must leave at least one session on each side: a share of none, or of every session,
+ *  would leave one kind of TASK queued for ever with nothing saying why. */
+function shareOf(maxSessions: number, value: unknown): number | undefined {
+  const share = positiveNumber(value)
+  return share !== undefined && Number.isInteger(share) && maxSessions - share >= 1 ? share : undefined
 }
 
 function isJsonObject(value: unknown): value is Record<string, unknown> {

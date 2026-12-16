@@ -459,6 +459,24 @@ it('answers the missing key\'s default while the named keys keep the file\'s val
 })
 
 // Requirement: Project settings are read from one file at the queue root
+// Scenario: A testRefactorSessions that leaves either kind of TASK no session is not used
+// GIVEN settings files with four sessions whose testRefactorSessions is in turn one, three,
+//      four, five, zero, a fraction, and a word
+// WHEN the tools read their settings
+// THEN one and three are used, and every other value reads as no split at all
+it('uses a testRefactorSessions only when both kinds of TASK keep a session', async () => {
+  const shareReadFrom = async (value: unknown) => {
+    const read = await settingsReadFrom({ maxSessions: 4, testRefactorSessions: value })
+    if (!read.ok) throw new Error(read.reason)
+    return read.settings.testRefactorSessions
+  }
+
+  expect(await shareReadFrom(1)).toBe(1)
+  expect(await shareReadFrom(3)).toBe(3)
+  for (const value of [4, 5, 0, 1.5, 'two']) expect(await shareReadFrom(value), String(value)).toBeUndefined()
+})
+
+// Requirement: Project settings are read from one file at the queue root
 // Scenario: A key holding a value it cannot use takes its default, the other keys keep their values
 // GIVEN a settings file whose executor is neither pi nor claude, and, one at a time, a settings
 //      file whose baseBranch is not a non-empty string, one whose maxSessions is not a positive
