@@ -25,6 +25,9 @@ afterEach(() => {
   delete process.env.PROOFSPEC_TMUX_SOCKET
 })
 
+/** Counts every session, whichever TASK it is named for. */
+const everySession = () => true
+
 /** The default socket name the STANDARD derives from a queue root's absolute path —
  *  `proofspec-` plus the first 8 hex digits of that path's SHA-256 digest. Each proof below
  *  computes it from that rule itself, so what is asserted is the derivation, never one
@@ -1084,12 +1087,12 @@ it('asks the dedicated server for the live count by its own -L socket, never the
     await askDerived(['new-session', '-d', '-s', 'only', 'sleep', '60'])
     await askDecoy(['new-session', '-d', '-s', 'decoy-one', 'sleep', '60'])
     await askDecoy(['new-session', '-d', '-s', 'decoy-two', 'sleep', '60'])
-    await expect(liveSessionCount(root)).resolves.toBe(1)
+    await expect(liveSessionCount(root, everySession)).resolves.toBe(1)
     // And the answer moves with the derived server's own list — a wrapper that asks some
     // fixed other server answers its own constant twice, not one then two. Only the ask
     // that reads this root's derived server, fresh, answers both.
     await askDerived(['new-session', '-d', '-s', 'second', 'sleep', '60'])
-    await expect(liveSessionCount(root)).resolves.toBe(2)
+    await expect(liveSessionCount(root, everySession)).resolves.toBe(2)
     // The spelling half: the root handed through a symlinked alias of itself, and again
     // through a mid-path symlink on the route to it — the count still reads the same
     // derived server's list under both spellings, so a reader that canonicalizes only
@@ -1100,8 +1103,8 @@ it('asks the dedicated server for the live count by its own -L socket, never the
     symlinkSync(dirname(root), midParent)
     const midRoot = join(midParent, basename(root))
     try {
-      await expect(liveSessionCount(alias)).resolves.toBe(2)
-      await expect(liveSessionCount(midRoot)).resolves.toBe(2)
+      await expect(liveSessionCount(alias, everySession)).resolves.toBe(2)
+      await expect(liveSessionCount(midRoot, everySession)).resolves.toBe(2)
     } finally {
       await rm(alias, { force: true })
       await rm(midParent, { force: true })
@@ -1114,6 +1117,26 @@ it('asks the dedicated server for the live count by its own -L socket, never the
 
   process.env.PROOFSPEC_TMUX_SOCKET = 'proofspec-test-run-42'
   expect(tmuxListSessionsCommand(queueRoot)).toEqual({ command: 'tmux', args: ['-L', 'proofspec-test-run-42', 'list-sessions'] })
+})
+
+// Requirement: Test-refactor TASKs and other TASKs keep separate shares of the sessions
+// Scenario: The live count can be narrowed to the sessions of chosen TASKs
+// GIVEN a real throwaway tmux server holding sessions named for two TASKs
+// WHEN the live count is asked for one of those TASKs alone
+// THEN it answers one
+it('narrows the live count to the sessions it is asked about', async () => {
+  const socket = 'proofspec-test-session-share'
+  process.env.PROOFSPEC_TMUX_SOCKET = socket
+  const tmux = (args: readonly string[]) => execFileAsync('tmux', ['-L', socket, ...args])
+  await tmux(['kill-server']).catch(() => {})
+  try {
+    await tmux(['new-session', '-d', '-s', 'one', 'sleep', '60'])
+    await tmux(['new-session', '-d', '-s', 'two', 'sleep', '60'])
+
+    await expect(liveSessionCount('/repo', task => task === 'two')).resolves.toBe(1)
+  } finally {
+    await tmux(['kill-server']).catch(() => {})
+  }
 })
 
 // Requirement: No executor session starts once the live-session bound is reached
@@ -1139,13 +1162,13 @@ it('reads the live count from the sessions standing on the server itself', async
     // answers three here and fails.
     await tmux(['new-window', '-t', 'one', 'sleep', '60'])
 
-    await expect(liveSessionCount('/repo')).resolves.toBe(2)
+    await expect(liveSessionCount('/repo', everySession)).resolves.toBe(2)
 
     await tmux(['kill-session', '-t', 'one'])
-    await expect(liveSessionCount('/repo')).resolves.toBe(1)
+    await expect(liveSessionCount('/repo', everySession)).resolves.toBe(1)
 
     await tmux(['kill-server'])
-    await expect(liveSessionCount('/repo')).resolves.toBe(0)
+    await expect(liveSessionCount('/repo', everySession)).resolves.toBe(0)
   } finally {
     await tmux(['kill-server']).catch(() => {})
   }

@@ -480,7 +480,7 @@ find the file there. This holds whether the command runs in the main checkout or
 TASK's worktree. The copy of `.proofspec/config.json` that a worktree's own branch carries
 SHALL NOT be read.
 
-The file SHALL be a JSON object with five keys, each optional:
+The file SHALL be a JSON object with six keys, each optional:
 
 - `executor`: the agent a session runs, `pi` or `claude`. The default is `pi`.
 - `baseBranch`: the name of the BASE_BRANCH. The default is `main`.
@@ -488,12 +488,16 @@ The file SHALL be a JSON object with five keys, each optional:
 - `judgeTimeoutMs`: how many milliseconds the judge waits for an answer. The default is
   60000.
 - `maxSessions`: how many executor sessions may run at once. The default is 4.
+- `testRefactorSessions`: how many of those sessions are kept for test-refactor TASKs
+  (`specs/schedule.md`). There is no default: without it, every TASK shares one pool.
 
 When the file is missing, every key SHALL take its default. When a key is missing, that
 key SHALL take its default. When a key holds a value it cannot use, that one key SHALL
 take its default and the other keys SHALL keep their values. An `executor` naming neither
 `pi` nor `claude` is such a value. So is a `baseBranch` that is not a non-empty string. So
-is a `maxSessions` or a `judgeTimeoutMs` that is not a positive number. When the file is
+is a `maxSessions` or a `judgeTimeoutMs` that is not a positive number. So is a
+`testRefactorSessions` that is not a whole number of at least one, or that leaves no
+session for the other TASKs. When the file is
 present but is not valid JSON, the command reading it SHALL fail with an error that names
 the file.
 
@@ -512,8 +516,9 @@ fall behind or differ, so reading it would let two places hold two different set
 - "A key holding a value it cannot use takes its default, the other keys keep their values" → tests/cli/config.test.ts
 - "A key missing from the settings file takes its default, the others keep their values" → tests/cli/config.test.ts
 - "A session finds the settings file through the queue root it is handed" → tests/cli/config.test.ts
-- "A settings file holding all five keys decides every setting" → tests/cli/config.test.ts
+- "A settings file holding all six keys decides every setting" → tests/cli/config.test.ts
 - "A settings file that is not valid JSON fails the command reading it, naming the file" → tests/cli/config.test.ts
+- "A testRefactorSessions that leaves either kind of TASK no session is not used" → tests/cli/config.test.ts
 - "Setting the old environment variables changes nothing" → tests/cli/config.test.ts
 - "With no settings file, every key takes its default" → tests/cli/config.test.ts
 <!-- /scenarios -->

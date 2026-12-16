@@ -32,7 +32,7 @@ import { docketView } from '../docket/index.ts'
 import type { QueueEntryRead, TaskPhase, TaskTimes } from '../docket/index.ts'
 import { alreadyRaised, entriesToPrune, holdStatusFor, leaseDecision, readyToDispatch, relationshipKey, tasksToMerge, toRaise } from '../schedule/index.ts'
 import type { JudgeVerdict, MergeCandidate, RaisedEntry, SchedulePlan } from '../schedule/index.ts'
-import { maxSessionsFrom } from './bound.ts'
+import { isTestRefactor, sessionLaneFor } from './bound.ts'
 import { readCommandSettings } from './command-settings.ts'
 import { changedSpecPaths, isAncestor, readChangedFiles, readFileAt } from './git.ts'
 import type { ChangedFile } from './git.ts'
@@ -1319,7 +1319,7 @@ export async function schedule(options: RunOptions): Promise<Outcome> {
   // The bound comes from the settings this pass already read; the count it is compared
   // against below is asked of the server fresh at every dispatch decision, never kept from
   // one decision to the next.
-  const bound = maxSessionsFrom(settings)
+  const testRefactors = await testRefactorTasks(options.cwd, gathered.records)
   for (const task of ready) {
     // Unreachable: the guard above already returned when a ready TASK existed without both
     // actions in hand, so `ready` is only ever non-empty here with both.
@@ -1340,8 +1340,9 @@ export async function schedule(options: RunOptions): Promise<Outcome> {
     // carries no LEASE, so a later pass is free to dispatch it the moment a session has gone,
     // and the deferred TASK keeps its own state word untouched — capacity is no state of the
     // TASK's own.
-    const live = await countSessions()
-    if (live >= bound) {
+    const lane = sessionLaneFor({ task, settings, testRefactors })
+    const live = await countSessions(lane.counts)
+    if (live >= lane.bound) {
       deferred.push(task)
       continue
     }
@@ -1362,6 +1363,13 @@ export async function schedule(options: RunOptions): Promise<Outcome> {
 
   const plan: SchedulePlan = { baseBranch: settings.baseBranch, merged, pruned, started, blocked, deferred, raised: raised.raised }
   return { kind: 'scheduled', report: plan }
+}
+
+/** The queue's TASKs whose intent doc marks them as test refactors, read by the same rule the
+ *  judge's intents are. */
+async function testRefactorTasks(cwd: string, records: readonly TaskRecord[]): Promise<ReadonlySet<string>> {
+  const intents = await intentsFor(cwd, records.map(record => record.task), records)
+  return new Set(Object.keys(intents).filter(task => isTestRefactor(intents[task])))
 }
 
 function now(options: RunOptions): string {
