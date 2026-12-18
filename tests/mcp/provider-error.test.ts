@@ -245,7 +245,7 @@ function providerErrorHook(settings: unknown, worktree: string): { readonly comm
   return undefined
 }
 
-/** The session's `.claude/settings.json`, parsed, or nothing while none stands. */
+/** The session's `.claude/settings.local.json`, parsed, or nothing while none stands. */
 async function readSettings(path: string): Promise<unknown> {
   try {
     return JSON.parse(await readFile(path, 'utf8'))
@@ -399,7 +399,7 @@ it('runs the checkout\'s own provider-error source from the StopFailure hook whe
   await withFakeTmux(() => tmuxStartSession(repo.root, 'a'))
 
   const worktree = join(repo.root, '.proofspec', 'worktrees', 'a')
-  const settings = await readSettings(join(worktree, '.claude', 'settings.json'))
+  const settings = await readSettings(join(worktree, '.claude', 'settings.local.json'))
   const hook = providerErrorHook(settings, worktree)
   expect(hook, `no StopFailure hook runs the provider-error entry (StopFailure runs ${JSON.stringify(hookCommands(settings, 'StopFailure'))})`).toBeDefined()
   if (hook === undefined) return
@@ -442,7 +442,7 @@ it('runs the installed package\'s built provider-error entry from the StopFailur
   await withFakeTmux(() => tmuxStartSession(repo.root, 'a'))
 
   const worktree = join(repo.root, '.proofspec', 'worktrees', 'a')
-  const settings = await readSettings(join(worktree, '.claude', 'settings.json'))
+  const settings = await readSettings(join(worktree, '.claude', 'settings.local.json'))
   const hook = providerErrorHook(settings, worktree)
   expect(hook, `no StopFailure hook runs the provider-error entry (StopFailure runs ${JSON.stringify(hookCommands(settings, 'StopFailure'))})`).toBeDefined()
   if (hook === undefined) return
@@ -483,7 +483,7 @@ it('wires the provider-error entry on StopFailure for a TASK its executor record
   await withFakeTmux(() => tmuxStartSession(repo.root, 'a'))
 
   const worktree = join(repo.root, '.proofspec', 'worktrees', 'a')
-  const settings = await readSettings(join(worktree, '.claude', 'settings.json'))
+  const settings = await readSettings(join(worktree, '.claude', 'settings.local.json'))
   const hook = providerErrorHook(settings, worktree)
   expect(hook, `the started TASK's worktree wires no provider-error entry on StopFailure (StopFailure runs ${JSON.stringify(hookCommands(settings, 'StopFailure'))})`).toBeDefined()
   expect(hook?.entryPath, 'the StopFailure hook does not run the provider-error entry the queue root holds').toBe(join(repo.root, INSTALLED_ENTRY_RELATIVE))

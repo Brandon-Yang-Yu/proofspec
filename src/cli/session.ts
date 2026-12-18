@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { settingsOrThrow } from '../settings.ts'
 import type { ExecutorName } from '../settings.ts'
 import { queueRootDigest } from './digest.ts'
-import { runGit } from './git.ts'
+import { git, runGit } from './git.ts'
 import { executorRecordPath, manifestFor } from './queue.ts'
 
 /**
@@ -499,11 +499,18 @@ function hookCommandFor(
 const REPORTED_MOVE_EVENTS = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop'] as const
 
 /** The settings file a dispatched Claude Code session reads its hooks from, relative to
- *  the TASK's worktree. */
-const CLAUDE_SETTINGS_PATH = ['.claude', 'settings.json'] as const
+ *  the TASK's worktree: the local file, which Claude Code reads beside the committed
+ *  `.claude/settings.json` and which git never tracks. The hooks name this machine's paths,
+ *  and a change to a tracked file leaves the worktree unclean — a project that trusts only a
+ *  clean tree (a test-pass record, say) would then distrust every TASK's worktree. */
+const CLAUDE_SETTINGS_PATH = ['.claude', 'settings.local.json'] as const
 
-/** The settings standing in the TASK's worktree, or nothing while none stands. A file
- *  that does not parse reads as no settings at all — a `.claude/settings.json` Claude
+/** The ignore line that keeps the local settings out of git, written only when nothing
+ *  ignores the file already. */
+const LOCAL_SETTINGS_IGNORE = '/.claude/settings.local.json'
+
+/** The local settings standing in the TASK's worktree, or nothing while none stands. A file
+ *  that does not parse reads as no settings at all — a `.claude/settings.local.json` Claude
  *  Code itself could not load carries no keys worth preserving, and the heartbeat's
  *  wiring must not be held hostage to it. */
 async function readClaudeSettings(worktree: string): Promise<unknown> {
@@ -556,14 +563,28 @@ function mergeHookSettings(existing: unknown, wirings: readonly HookWiring[]): R
   return { ...base, hooks: mergedHooks }
 }
 
+/** Makes git ignore the local settings when nothing ignores them yet: an untracked file
+ *  leaves the worktree as unclean as a changed one, and a `git add -A` would commit it. The
+ *  line goes into the repository's own `info/exclude`, which every worktree shares and no
+ *  commit carries. */
+async function ignoreLocalSettings(worktree: string): Promise<void> {
+  const ignored = await runGit(worktree, ['check-ignore', '-q', join(...CLAUDE_SETTINGS_PATH)])
+  if (ignored.ok) return
+  const exclude = await git(worktree, ['rev-parse', '--path-format=absolute', '--git-path', 'info/exclude'])
+  if (exclude === undefined) throw new Error(`git cannot name the exclude file of ${worktree}`)
+  const path = exclude.trim()
+  await mkdir(dirname(path), { recursive: true })
+  await appendFile(path, `\n${LOCAL_SETTINGS_IGNORE}\n`)
+}
+
 /**
- * Writes the hook wiring a dispatched Claude Code session runs with: `.claude/settings.json`
+ * Writes the hook wiring a dispatched Claude Code session runs with: `.claude/settings.local.json`
  * in the TASK's worktree, running the heartbeat CLI entry on every event the harness reports
  * a session's move through, and the provider-error CLI entry on `StopFailure`, so a session
- * whose provider refuses it parks its TASK for a human rather than hanging. Merged, never
- * replaced: the worktree's settings file is the project's own committed one — a project may wire its own hooks there beside whatever a
- * session adds — and the executor commits the worktree's file, so a replacement would ride
- * the TASK's own merge into the project's history as an erasure of its settings. The `pi`
+ * whose provider refuses it parks its TASK for a human rather than hanging. The committed
+ * `.claude/settings.json` is left untouched: Claude Code runs the hooks of both files. The
+ * local file is merged, never replaced, because a human may keep settings of their own there.
+ * The `pi`
  * transport needs no wiring of its own — its extension subscribes the same write to its own
  * events — so this file is written only for `claude`.
  */
@@ -576,6 +597,7 @@ async function writeClaudeHookSettings(worktree: string, queueRoot: string): Pro
   ])
   await mkdir(join(worktree, '.claude'), { recursive: true })
   await writeFile(join(worktree, ...CLAUDE_SETTINGS_PATH), `${JSON.stringify(settings, null, 2)}\n`)
+  await ignoreLocalSettings(worktree)
 }
 
 /** Runs a command, ignoring whether it succeeded — `tmux kill-session` on a name with no

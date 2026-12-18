@@ -116,25 +116,36 @@ state word then shows the TASK as waiting on a human, instead of leaving it stuc
 - "When the queue root is a project that installed ProofSpec, the StopFailure hook runs the installed package's built provider-error entry and parks the TASK" → tests/mcp/provider-error.test.ts
 <!-- /scenarios -->
 
-### Requirement: The Claude Code hook wiring merges into the settings the worktree already carries
+### Requirement: The Claude Code hook wiring goes into the worktree's local settings and leaves the worktree clean
 
-The hook wiring a dispatched Claude Code session runs with SHALL be merged into the
-`.claude/settings.json` already standing in the TASK's worktree. Every setting the file
-carries outside the four reported-move events and the `StopFailure` event SHALL stand
+The hook wiring a dispatched Claude Code session runs with SHALL be written to
+`.claude/settings.local.json` in the TASK's worktree. Claude Code reads this local file
+beside the committed `.claude/settings.json`, and runs the hooks of both. A dispatch SHALL
+NOT change `.claude/settings.json`.
+
+The wiring SHALL be merged into the local file already standing there. Every setting that
+file carries outside the four reported-move events and the `StopFailure` event SHALL stand
 exactly as it was. The heartbeat's hook group SHALL join each of the four reported-move
 events' existing groups. The provider-error entry's hook group SHALL join the
 `StopFailure` event's existing groups. A dispatch into a worktree already wired SHALL add
 no second copy of either group.
 
-The worktree's `.claude/settings.json` is the project's own committed file — a project may
-wire its own hooks there (an install hook, a worktree convention) beside whatever a session
-adds. A dispatch that replaces the file erases the project's settings, and the executor
-commits the worktree's file, so the erasure would ride the TASK's own merge into the
-project's history.
+After a dispatch, git SHALL see no change in the TASK's worktree that the dispatch made.
+When nothing makes git ignore `.claude/settings.local.json`, the dispatch SHALL add the
+line `/.claude/settings.local.json` to the repository's `info/exclude`. That file lives in
+git's own folder. Every worktree shares it, and no commit carries it.
+
+Why: the hooks name paths on this machine, so they do not belong in a committed file. A
+change to a tracked file, or a new untracked file, makes the worktree unclean. A project
+may trust only a clean tree, for example to skip tests that already passed on the same
+code. An unclean TASK worktree would lose that. The committed file is the project's own,
+so a dispatch leaves it alone. A human may keep settings of their own in the local file,
+so a dispatch merges into it and never replaces it.
 
 <!-- scenarios: generated -->
 - "A dispatch into a worktree already wired adds no second copy of the heartbeat's or the provider-error entry's hook group" → tests/mcp/heartbeat.test.ts
-- "The hook wiring joins the settings already standing in the TASK's worktree, erasing nothing, the provider-error group joined to StopFailure" → tests/mcp/heartbeat.test.ts
+- "A dispatch leaves the TASK's worktree clean when nothing ignores the local settings yet" → tests/mcp/heartbeat.test.ts
+- "The hook wiring joins the local settings already standing in the TASK's worktree, erasing nothing, and leaves the committed settings untouched" → tests/mcp/heartbeat.test.ts
 <!-- /scenarios -->
 
 ### Requirement: Each Claude Code persona file is generated from its pi persona file, with the tools line translated
