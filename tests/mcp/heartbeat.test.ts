@@ -1,15 +1,18 @@
 // Capability: mcp
 
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative as relativePath, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative as relativePath, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { afterEach, expect, it } from 'vitest'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
 import progressExtension from '../../src/progress/extension.ts'
 import { tmuxStartSession } from '../../src/cli/session.ts'
 import { cleanupRepos, enterTask, makeGitRepo, makeRepo } from '../cli/support.ts'
+
+const execFileAsync = promisify(execFile)
 
 afterEach(cleanupRepos)
 // Unconditional, not a manual delete at the end of the test body it belongs to — the same
@@ -275,7 +278,7 @@ function namedEntryPath(
   return undefined
 }
 
-/** The session's `.claude/settings.json`, parsed, or nothing while none stands. */
+/** The session's `.claude/settings.local.json`, parsed, or nothing while none stands. */
 async function readSettings(path: string): Promise<unknown> {
   try {
     return JSON.parse(await readFile(path, 'utf8'))
@@ -467,7 +470,7 @@ it('wires the checkout\'s own src/mcp/heartbeat.ts entry when the queue root is 
   await withFakeTmux(() => tmuxStartSession(repo.root, 'a'))
 
   const worktree = join(repo.root, '.proofspec', 'worktrees', 'a')
-  const settings = await readSettings(join(worktree, '.claude', 'settings.json'))
+  const settings = await readSettings(join(worktree, '.claude', 'settings.local.json'))
   expect(settings, 'the dispatched Claude Code session carries no hooks config').toBeDefined()
   if (settings === undefined) return
   // The claim names the hooks — plural, every event the harness reports a move through — so
@@ -505,7 +508,7 @@ it('runs the installed package\'s built heartbeat entry from the Claude Code hoo
   await withFakeTmux(() => tmuxStartSession(repo.root, 'a'))
 
   const worktree = join(repo.root, '.proofspec', 'worktrees', 'a')
-  const settingsPath = join(worktree, '.claude', 'settings.json')
+  const settingsPath = join(worktree, '.claude', 'settings.local.json')
   const settings = await readSettings(settingsPath)
   expect(settings, `the dispatched Claude Code session carries no hooks config at ${settingsPath}`).toBeDefined()
   const anyHook = settings === undefined ? undefined : commandHookFrom(settings)
@@ -539,37 +542,50 @@ it('runs the installed package\'s built heartbeat entry from the Claude Code hoo
   ).toBe(true)
 }, 20000)
 
-// Requirement: The Claude Code hook wiring merges into the settings the worktree already carries
-// Scenario: The hook wiring joins the settings already standing in the TASK's worktree, erasing nothing, the provider-error group joined to StopFailure
-// GIVEN a TASK whose worktree's committed .claude/settings.json carries the project's own settings, its own hook group on one reported-move event, and its own hook group on StopFailure
+// Requirement: The Claude Code hook wiring goes into the worktree's local settings and leaves the worktree clean
+// Scenario: The hook wiring joins the local settings already standing in the TASK's worktree, erasing nothing, and leaves the committed settings untouched
+// GIVEN a TASK whose worktree carries the project's committed .claude/settings.json, and a .claude/settings.local.json with a human's own settings, their own hook group on one reported-move event, and their own hook group on StopFailure
 // WHEN a Claude Code executor session is started for that TASK the way this product's dispatch starts one
-// THEN the file stands with every one of the project's settings and hook groups as it was, the heartbeat's hook group joined to each reported-move event's groups, and the provider-error entry's hook group joined to the StopFailure event's groups
-it('joins the settings already standing in the TASK\'s worktree, erasing nothing, the provider-error group joined to StopFailure', async () => {
-  // The project's own committed settings — a key the wiring never touches (`permissions`),
-  // its own hook group on one of the four events the heartbeat touches, and its own hook
-  // group on `StopFailure`, the event the provider-error entry touches — exactly the shape a
-  // real project's `.claude/settings.json` holds beside whatever a session adds.
-  const ownHookCommand = '"$CLAUDE_PROJECT_DIR"/scripts/enter-worktree.sh'
-  const ownStopFailureCommand = '"$CLAUDE_PROJECT_DIR"/scripts/notify-failure.sh'
+// THEN the committed file stands byte for byte as it was, and the local file stands with every one of the human's settings and hook groups as it was, the heartbeat's hook group joined to each reported-move event's groups, and the provider-error entry's hook group joined to the StopFailure event's groups
+it('joins the local settings already standing in the TASK\'s worktree, erasing nothing, and leaves the committed settings untouched', async () => {
+  // The project's committed settings carry a hook of their own: a dispatch that still wrote
+  // there would change these bytes.
+  const committed = `${JSON.stringify({
+    hooks: { PostToolUse: [{ matcher: 'EnterWorktree', hooks: [{ type: 'command', command: 'scripts/install.sh' }] }] },
+  }, null, 2)}\n`
   const repo = await makeGitRepo({
     'a.txt': 'a',
     '.pi/agents/executor.md': '---\nname: executor\ntools: []\n---\nYou are the executor persona.\n',
-    '.claude/settings.json': `${JSON.stringify({
+    '.claude/settings.json': committed,
+  })
+  await enterTask(repo, 'a', { edit: 'a.txt' })
+  // A Claude Code session: the TASK's executor record names claude.
+  await repo.write('.proofspec/dispatch/a/executor', 'claude')
+  // The human's own local settings — a key the wiring never touches (`permissions`), their own
+  // hook group on one of the four events the heartbeat touches, and their own hook group on
+  // `StopFailure`, the event the provider-error entry touches.
+  const ownHookCommand = '"$CLAUDE_PROJECT_DIR"/scripts/enter-worktree.sh'
+  const ownStopFailureCommand = '"$CLAUDE_PROJECT_DIR"/scripts/notify-failure.sh'
+  // The worktree stands before the dispatch, as a reused one does, so the local file can.
+  const worktree = join(repo.root, '.proofspec', 'worktrees', 'a')
+  await repo.git(['worktree', 'add', worktree, 'work/a'])
+  await withFakeTmux(async () => {
+    await mkdir(join(worktree, '.claude'), { recursive: true })
+    await writeFile(join(worktree, '.claude', 'settings.local.json'), `${JSON.stringify({
       permissions: { allow: ['Bash(git add:*)'] },
       hooks: {
         PreToolUse: [{ hooks: [{ type: 'command', command: ownHookCommand }] }],
         StopFailure: [{ hooks: [{ type: 'command', command: ownStopFailureCommand }] }],
       },
-    }, null, 2)}\n`,
+    }, null, 2)}\n`)
+    await tmuxStartSession(repo.root, 'a')
   })
-  await enterTask(repo, 'a', { edit: 'a.txt' })
-  // A Claude Code session: the TASK's executor record names claude.
-  await repo.write('.proofspec/dispatch/a/executor', 'claude')
 
-  await withFakeTmux(() => tmuxStartSession(repo.root, 'a'))
-
-  const worktree = join(repo.root, '.proofspec', 'worktrees', 'a')
-  const settings = await readSettings(join(worktree, '.claude', 'settings.json'))
+  expect(
+    await readFile(join(worktree, '.claude', 'settings.json'), 'utf8'),
+    'the dispatch changed the project\'s committed settings',
+  ).toBe(committed)
+  const settings = await readSettings(join(worktree, '.claude', 'settings.local.json'))
   expect(settings, 'the dispatched Claude Code session carries no hooks config').toBeDefined()
   if (settings === undefined) return
 
@@ -579,10 +595,9 @@ it('joins the settings already standing in the TASK\'s worktree, erasing nothing
   const providerErrorGroup = { hooks: [{ type: 'command', command: `node ${join(repo.root, INSTALLED_PROVIDER_ERROR_ENTRY_RELATIVE)}` }] }
   const ownStopFailureGroup = { hooks: [{ type: 'command', command: ownStopFailureCommand }] }
   // One whole-file equality rather than per-key sampling: the claim promises every one of the
-  // project's settings and hook groups stands, and only the whole object pinned can prove
-  // "every" — an implementation preserving the sampled keys but dropping another would pass
-  // a sampled read.
-  expect(settings, 'the merged settings are not exactly the project\'s own settings joined by the heartbeat\'s and the provider-error entry\'s hooks').toEqual({
+  // human's settings and hook groups stands, and only the whole object pinned can prove
+  // "every".
+  expect(settings, 'the local settings are not exactly the human\'s own settings joined by the heartbeat\'s and the provider-error entry\'s hooks').toEqual({
     permissions: { allow: ['Bash(git add:*)'] },
     hooks: {
       PreToolUse: [ownGroup, heartbeatGroup],
@@ -594,7 +609,37 @@ it('joins the settings already standing in the TASK\'s worktree, erasing nothing
   })
 })
 
-// Requirement: The Claude Code hook wiring merges into the settings the worktree already carries
+// Requirement: The Claude Code hook wiring goes into the worktree's local settings and leaves the worktree clean
+// Scenario: A dispatch leaves the TASK's worktree clean when nothing ignores the local settings yet
+// GIVEN a TASK in a repository whose ignore rules do not cover .claude/settings.local.json, and whose committed .claude/settings.json carries the project's settings
+// WHEN a Claude Code executor session is started for that TASK the way this product's dispatch starts one
+// THEN git shows no change in the TASK's worktree, and the repository's info/exclude carries the line /.claude/settings.local.json
+it('leaves the TASK\'s worktree clean when nothing ignores the local settings yet', async () => {
+  const repo = await makeGitRepo({
+    'a.txt': 'a',
+    '.pi/agents/executor.md': '---\nname: executor\ntools: []\n---\nYou are the executor persona.\n',
+    '.claude/settings.json': `${JSON.stringify({ worktree: { baseRef: 'head' } }, null, 2)}\n`,
+  })
+  // A machine's own global ignore file may already cover the local settings; point git at an
+  // empty one, so only what the dispatch does can keep the file out of git.
+  const noIgnores = join(repo.root, '..', `no-ignores-${basename(repo.root)}`)
+  await writeFile(noIgnores, '')
+  await repo.git(['config', 'core.excludesFile', noIgnores])
+  await enterTask(repo, 'a', { edit: 'a.txt' })
+  // A Claude Code session: the TASK's executor record names claude.
+  await repo.write('.proofspec/dispatch/a/executor', 'claude')
+
+  await withFakeTmux(() => tmuxStartSession(repo.root, 'a'))
+
+  const worktree = join(repo.root, '.proofspec', 'worktrees', 'a')
+  expect(await readSettings(join(worktree, '.claude', 'settings.local.json')), 'the dispatch wrote no local settings').toBeDefined()
+  const status = await execFileAsync('git', ['status', '--porcelain', '--untracked-files=all'], { cwd: worktree })
+  expect(status.stdout, 'git sees a change the dispatch made in the TASK\'s worktree').toBe('')
+  const exclude = await readFile(join(repo.root, '.git', 'info', 'exclude'), 'utf8')
+  expect(exclude.split('\n'), 'the repository\'s info/exclude does not carry the local settings').toContain('/.claude/settings.local.json')
+})
+
+// Requirement: The Claude Code hook wiring goes into the worktree's local settings and leaves the worktree clean
 // Scenario: A dispatch into a worktree already wired adds no second copy of the heartbeat's or the provider-error entry's hook group
 // GIVEN a TASK whose worktree's settings already carry the heartbeat's and the provider-error entry's hook wiring
 // WHEN a second session start runs for that TASK the way this product's dispatch starts one
@@ -616,7 +661,7 @@ it('adds no second copy of the heartbeat\'s or the provider-error entry\'s hook 
   })
 
   const worktree = join(repo.root, '.proofspec', 'worktrees', 'a')
-  const settings = await readSettings(join(worktree, '.claude', 'settings.json'))
+  const settings = await readSettings(join(worktree, '.claude', 'settings.local.json'))
   expect(settings, 'the dispatched Claude Code session carries no hooks config').toBeDefined()
   if (settings === undefined) return
   // Equality with the wiring the first dispatch wrote — not a count — because the claim
