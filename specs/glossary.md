@@ -59,25 +59,38 @@ their lines.
 
 ### Term: BASE_BRANCH
 
-The branch every TASK's work is built on, measured against, and settled into. It is the
-branch named by the `baseBranch` key of the project's settings file,
-`.proofspec/config.json`. It is `main` when that file names no branch.
+The branch named by the `baseBranch` key of the project's settings file,
+`.proofspec/config.json`. It is `main` when that file names no branch. It is the
+TARGET_BRANCH of every TASK that names no target.
 
-It is the base a repo chooses to build on, not the main branch under another name. A
-TASK's branch landing in the BASE_BRANCH ends the TASK's life in the queue; where the
-branch travels afterwards is the repo's own flow, and no concern of the queue.
+It is the base a repo chooses to build on, not the main branch under another name. Where
+work travels after it lands there is the repo's own flow, and no concern of the queue.
+
+### Term: TARGET_BRANCH
+
+The branch one TASK's work is cut from, measured against, merged into, and settled into.
+It is the branch the `target` field of the TASK's MANIFEST names. When the MANIFEST has no
+`target`, it is the BASE_BRANCH.
+
+A TARGET_BRANCH that a `target` names exists only as a local branch. When no local branch has
+that name, the TARGET_BRANCH does not exist, even if a tag has the same name. A tag is never
+read in the branch's place.
+
+Each TASK has its own TARGET_BRANCH, and two TASKs in one queue may differ in it. A TASK's
+branch landing in its own TARGET_BRANCH ends the TASK's life in the queue. Landing in any
+other branch does not.
 
 ### Term: MANIFEST
 
 The JSON hand-off a TASK's own worktree carries: an `intentRef` saying where the change
 intent is written, a `branch` on which the TASK's work is built, and a `blocked` field
 saying which TASKs, if any, this TASK waits behind. The field is absent when nothing
-blocks the TASK. Its branch is then cut from the BASE_BRANCH like any other. When
+blocks the TASK. Its branch is then cut from the TARGET_BRANCH like any other. When
 something does block it, the field is a list that is never empty:
 `blocked: [{task, reason}, ...]`. Each entry names one TASK in `task`. Its `reason` says
 why this TASK must wait behind that one. The reason travels with the name because the
 choice to wait is a decision about order, and the branches alone do not record it. A
-TASK blocked by nothing carries no reason, because building from the BASE_BRANCH is the
+TASK blocked by nothing carries no reason, because building from the TARGET_BRANCH is the
 normal course and needs no argument.
 
 A MANIFEST that still holds the older single form, `blocked: {task, reason}`, reads as a
@@ -86,6 +99,10 @@ list of one entry. Nothing already on disk needs rewriting.
 The field was named `base` before this change. The MANIFEST files standing in live
 queue entries are rewritten to the new field mechanically, and nothing is lost: queue
 files are untracked, so no commit pins the old spelling.
+
+A MANIFEST may also hold a `target` field: the name of the local branch that is this
+TASK's TARGET_BRANCH. The field is absent when the TASK names no target. An older MANIFEST
+has no `target`, so it reads as naming none, and it needs no rewriting.
 
 The `intentRef` is read by one rule with two shapes. The reserved name `INTENT` names
 the TASK's own queue entry's `INTENT` file — `.proofspec/dispatch/<task>/INTENT`, a

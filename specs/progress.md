@@ -130,9 +130,11 @@ TASK it settles the same way `report_task_state` does — from `PROOFSPEC_QUEUE_
 unset. It
 SHALL never take its caller's word for the settle conditions: on every call it SHALL read
 the TASK's current state word from the queue, and check its MANIFEST's `branch` is an
-ancestor of the BASE_BRANCH, fresh from git. Either condition failing, it SHALL refuse as a value —
+ancestor of its own TARGET_BRANCH, fresh from git. Landing in a branch that is not its
+TARGET_BRANCH SHALL NOT meet that condition, even when that branch is the BASE_BRANCH. Either condition failing, it SHALL refuse as a value —
 `{ok: false, reason}` naming which condition failed — touching nothing: the state word, the
-worktree, and the session stand exactly as they were. Both holding, it SHALL perform the
+worktree, and the session stand exactly as they were. When the TARGET_BRANCH does not
+exist, it SHALL refuse the same way, naming that branch. Both holding, it SHALL perform the
 settle in order: rewrite the state file to `merged`, remove the TASK's worktree at its
 conventional path, kill its same-named tmux session on the dedicated server — the same
 settle a scheduling pass runs as its backstop (`specs/schedule.md`). The one scheduling

@@ -37,16 +37,20 @@ live.
 - "A held TASK is never ready to dispatch, however queued its own word is" → tests/schedule/lease.test.ts
 <!-- /scenarios -->
 
-### Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
+### Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 
 A scheduling pass SHALL settle a TASK when both conditions hold: the TASK's current state
-word is `mergeable`, and its MANIFEST's `branch` is an ancestor of the BASE_BRANCH. A settle
+word is `mergeable`, and its MANIFEST's `branch` is an ancestor of its own TARGET_BRANCH.
+Landing in a branch that is not its TARGET_BRANCH SHALL NOT meet the second condition, even
+when that branch is the BASE_BRANCH.
+A TARGET_BRANCH that does not exist SHALL NOT meet it either. A settle
 SHALL rewrite the TASK's state file to `merged`, remove its worktree at its conventional path,
 and kill its same-named tmux session on the dedicated server, in that order — so a TASK the
 queue has settled leaves nothing checked out behind it. Both conditions SHALL be checked
 fresh from git at the moment of the settle, never from bookkeeping. A TASK failing either
 condition SHALL keep its state word exactly as it stands, with nothing removed and nothing
-killed. The settle has two callers: a scheduling pass runs it for every TASK it visits, and
+killed. The pass's text answer SHALL name, for each TASK it settled, the branch that TASK
+landed in. The settle has two callers: a scheduling pass runs it for every TASK it visits, and
 the `settle_task` tool (`specs/progress.md`) runs the same settle from inside the executor
 session that just merged — the pass is the backstop, not the only hand. The session kill
 SHALL go through a detached reaper process with a short delay, so the settle answers its
@@ -62,7 +66,7 @@ time a pass runs. Neither caller is trusted on its word: the settle verifies bot
 conditions from git itself.
 
 Both conditions are required because each covers the other's blind spot. A branch is an
-ancestor of the BASE_BRANCH from the moment it is cut, so ancestry alone would mark a freshly
+ancestor of its TARGET_BRANCH from the moment it is cut, so ancestry alone would mark a freshly
 queued TASK `merged` before any work happened; the `mergeable` word is the executor's own
 claim the work is done. And `mergeable` alone is only a claim — the landing in git is
 the proof, which is exactly what the ancestor check supplies.
@@ -136,6 +140,12 @@ queue directory — and what changed is where the removed entry goes.
 Dispatching a TASK ready to build SHALL start exactly one headed, interactive executor
 session for it — never zero, never two — by first taking a LEASE scoped to that TASK alone,
 and starting the session only once the LEASE is held.
+
+A TASK whose MANIFEST names a `target` SHALL NOT be ready while that TARGET_BRANCH does not
+exist. A scheduling pass SHALL start no session for it, SHALL take no LEASE on it, and SHALL
+leave its state word `queued`. So a later pass starts it once the branch is back. The pass's
+text answer SHALL name the TASK and the missing branch. Every other ready TASK SHALL still be
+dispatched.
 
 Two scheduling passes finding the same ready TASK is the ordinary case this design expects,
 not a rare race to guard against after the fact — nothing here promises only one pass will
@@ -339,7 +349,7 @@ it should park on and ask about. `.pi/agents/executor.md` carries that persona; 
 frontmatter is metadata for a spawner, not prompt prose, so it is stripped before the body
 is handed over. The persona is read from this tool's own checkout, never the TASK's
 worktree: the executor's instructions are an operational convention this checkout keeps,
-not something a TASK's own branch — cut from `main` at some earlier, possibly stale, point
+not something a TASK's own branch — cut from its TARGET_BRANCH at some earlier, possibly stale, point
 — gets to redefine for itself.
 
 <!-- scenarios: generated -->

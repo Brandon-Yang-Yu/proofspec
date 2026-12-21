@@ -181,9 +181,28 @@ The terminal form SHALL say the same things as the JSON one in each of the three
 person reading a work list wants the address to fetch by; one reading a requirement is walking
 their diff, so its scenarios stay in file order there.
 
-It compares against the branch point with the BASE_BRANCH by default, so run inside a
-task's worktree it answers "what did this branch touch"; `--since` names another revision. It
-counts the work as it stands — the working tree and files not yet added to git, not only
+With no `--since`, it SHALL find the TASK by the branch checked out where it runs: the
+queue entry, in the main checkout, whose MANIFEST's `branch` is that branch. It SHALL
+compare against the branch point with that TASK's TARGET_BRANCH. On a branch no queue entry
+names, it SHALL compare against the branch point with the BASE_BRANCH. So run inside a
+task's worktree it answers "what did this branch touch"; `--since` names another revision.
+
+With no `--since`, a TASK whose TARGET_BRANCH is not the BASE_BRANCH SHALL be compared against
+the branch point with its TARGET_BRANCH even when its branch has no commits of its own. So
+work that is in the TARGET_BRANCH but not yet published is never counted. On any other branch
+with no commits of its own, the command SHALL compare against the branch point with the
+published tip of the BASE_BRANCH, when there is one.
+
+With no `--since`, three cases SHALL be a cannot-run, and none of them SHALL fall back to the
+BASE_BRANCH:
+
+- The TARGET_BRANCH does not exist.
+- The command runs in a TASK's own worktree, `.proofspec/worktrees/<task>`, and that TASK's
+  MANIFEST cannot be read.
+- Two queue entries name the checked-out branch, and their TARGET_BRANCHes differ. The reason
+  SHALL name both TASKs. When their TARGET_BRANCH is the same, the command SHALL run.
+
+It counts the work as it stands — the working tree and files not yet added to git, not only
 what is committed — because in a worktree most of the work is uncommitted most of the time.
 
 A change that removed a PROOF is read from the base revision and named too, so a PROMISE
@@ -527,10 +546,31 @@ fall behind or differ, so reading it would let two places hold two different set
 
 Wherever the tools ask git about the BASE_BRANCH, they SHALL read its name from the
 `baseBranch` key of the settings file at the queue root, taking `main` when the key is
-absent. The diff base `touched` measures a change from, the branch the inflight graph's
+absent. The diff base `touched` measures a change from, the diff base `impact` measures a
+change from, the branch the inflight graph's
 census measures each TASK against, the landed check a scheduling pass runs, and the landed
-check `settle_task` runs SHALL all read one resolution of the name. No two of them measure
+check `settle_task` runs SHALL all read one resolution of the name. For one TASK, each of
+them SHALL ask about that TASK's TARGET_BRANCH, so no two of them measure one TASK
 against different branches.
+
+With no `--since`, `impact` SHALL find the TASK by the branch checked out where it runs: the
+queue entry, in the main checkout, whose MANIFEST's `branch` is that branch. It SHALL
+measure from where that branch left the TASK's TARGET_BRANCH. On a branch no queue entry
+names, it SHALL measure from where that branch left the BASE_BRANCH.
+
+With no `--since`, a TASK whose TARGET_BRANCH is not the BASE_BRANCH SHALL be measured from
+where its branch left its TARGET_BRANCH even when its branch has no commits of its own. On any
+other branch with no commits of its own, `impact` SHALL measure from where the branch left the
+published tip of the BASE_BRANCH, when there is one.
+
+With no `--since`, three cases SHALL be a cannot-run, and none of them SHALL fall back to the
+BASE_BRANCH:
+
+- The TARGET_BRANCH does not exist.
+- `impact` runs in a TASK's own worktree, `.proofspec/worktrees/<task>`, and that TASK's
+  MANIFEST cannot be read.
+- Two queue entries name the checked-out branch, and their TARGET_BRANCHes differ. The reason
+  SHALL name both TASKs. When their TARGET_BRANCH is the same, `impact` SHALL run.
 
 The name of the branch a repo builds its work on is a fact about the repo, not about the
 tool. A repo whose development branch carries another name sets `baseBranch` in its
@@ -552,7 +592,7 @@ out: where their histories last agreed, which paths under a pathspec differ betw
 every path either one holds, and whether one is an ancestor of the other.
 
 The inflight graph asks this of two revisions neither of which is checked out — a task's own
-branch against another task's, or against the BASE_BRANCH — without disturbing whatever the caller
+branch against another task's, or against its own TARGET_BRANCH — without disturbing whatever the caller
 has checked out.
 
 <!-- scenarios: generated -->

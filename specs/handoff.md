@@ -44,13 +44,16 @@ refusing it after a directory has already been created under it is one step too 
 
 ### Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
 
-`enqueue_task` SHALL accept `{ task, intentRef, branch, blocked? }`, where a given
-`blocked` is a list of `{ task, reason }` entries. It SHALL map that input onto a
+`enqueue_task` SHALL accept `{ task, intentRef, branch, blocked?, target? }`, where a given
+`blocked` is a list of `{ task, reason }` entries and a given `target` is the name of a
+local branch. It SHALL map that input onto a
 `Manifest` exactly as `readManifest` (`src/inflight/manifest.ts`) reads one. When
 `blocked` is left out, the MANIFEST written has no `blocked` field at all. When `blocked`
 is given, the MANIFEST's `blocked` is exactly that list, entry for entry. When `blocked`
 is given as an empty list, `enqueue_task` SHALL refuse with a value naming why, before
-`enqueue()` is called, and SHALL write nothing.
+`enqueue()` is called, and SHALL write nothing. When `target` is left out, the MANIFEST
+written has no `target` field at all. When `target` is given, the MANIFEST's `target` is
+exactly that name, even when it names the BASE_BRANCH.
 
 A TASK with nothing to wait for leaves `blocked` out, so an empty list has no meaning of
 its own and is refused rather than guessed at. The mapping copies the input as it is and
@@ -64,9 +67,41 @@ interprets nothing.
 - "The enqueue_task tool declares blocked as an optional list of entries, each a task and a reason" → tests/handoff/extension.test.ts
 <!-- /scenarios -->
 
+### Requirement: enqueue_task refuses a target it cannot build on, and a blocker with a different TARGET_BRANCH
+
+`enqueue_task` SHALL refuse, with a value naming why, in five cases:
+
+- The given `target` is not a local branch of the repository. A tag is not a local branch,
+  and neither is a commit id.
+- The given `target` is the TASK's own `branch`.
+- An entry of `blocked` names a TASK that is on the queue, is still in flight, and has a
+  different TARGET_BRANCH from the new TASK's.
+- An entry of `blocked` names a TASK that is on the queue, and that TASK's MANIFEST cannot be
+  read. The refusal SHALL name that TASK. This holds whether or not the new TASK names a
+  `target`.
+- The third case needs the BASE_BRANCH's name, and the settings file cannot be read. The
+  refusal SHALL name the file.
+
+It SHALL refuse before `enqueue()` is called, and SHALL write nothing. The third case
+compares the TARGET_BRANCH of each TASK, not the `target` field. So a TASK with no `target`
+and a TASK whose `target` names the BASE_BRANCH have the same one. An entry naming a TASK
+that has merged, or that the queue does not hold, SHALL NOT be refused for its target.
+
+The third case needs the BASE_BRANCH's name only when one of the two TASKs names a `target`
+and the other does not. In every other call, a settings file that cannot be read SHALL NOT
+make `enqueue_task` refuse.
+
+A TASK whose `target` is its own `branch` would count as landed before any work was done.
+
+A waiting TASK is released when its blocker lands in the blocker's own TARGET_BRANCH. If
+the two differ, the waiting TASK would start on a branch that lacks the work it waited
+for. To get that order, a person first brings one branch into the other, and then queues
+the TASK. When the blocker's MANIFEST or the BASE_BRANCH's name cannot be read, nobody can
+tell whether the two differ, so the TASK is refused rather than queued on a guess.
+
 ### Requirement: enqueue_task answers enqueue()'s own result faithfully, without throwing
 
-Once its input — the `task` name and the `blocked` list — has passed validation, `enqueue_task` SHALL call `enqueue(cwd, task,
+Once its input — the `task` name, the `blocked` list with the TASKs it names, and the `target` — has passed validation, `enqueue_task` SHALL call `enqueue(cwd, task,
 manifest)` (`src/cli/queue.ts`) with the mapped `Manifest` and answer exactly what
 `enqueue()` answers. On a `task` whose name neither the queue nor the archive holds, a
 queue entry now exists — its MANIFEST and a state of `queued` — and `enqueue_task` SHALL
@@ -98,7 +133,7 @@ reason every other refusal in this tool answers `{ok: false, reason}` rather tha
 
 `census_in_flight` (`src/handoff/extension.ts`) SHALL read the calling repo's own queue
 directory and committed specs and answer the census `inflight` computes — every requirement
-and TERM each in-flight TASK's branch has rewritten, relative to the BASE_BRANCH — without
+and TERM each in-flight TASK's branch has rewritten, relative to that TASK's own TARGET_BRANCH — without
 creating, deleting, or overwriting anything on disk. A queue directory that exists but cannot
 be listed SHALL be reported as a value naming why, never thrown as an error; a TASK the census
 itself could not read carries its own named problem exactly as `inflight` already reports it,
@@ -107,7 +142,7 @@ and every other TASK's census still answers.
 `enqueue_task` is the one hop in front of a write the investigation agent cannot make by
 hand-writing files; `census_in_flight` is the one hop in front of a read it cannot make by
 walking every in-flight TASK's own worktree itself. The investigator's own census only ever
-sees the working tree it is standing in — whatever the BASE_BRANCH looked like when that
+sees the working tree it is standing in — whatever the TARGET_BRANCH looked like when that
 worktree was cut — so a requirement another in-flight TASK is rewriting on a branch not
 yet merged stays invisible to it until this tool asks git on the agent's behalf. Answering
 rather than throwing is the same reason every one of `enqueue_task`'s own refusals is a value:
@@ -129,7 +164,9 @@ otherwise have to run by hand — using the same real `startSession`/`judge`/`no
 actions the bare CLI supplies (`tmuxStartSession`, the real judge `src/cli/judge.ts`
 supplies, `stderrNotifyHuman()`), before
 `enqueue_task` returns its own result. A refusal to enqueue — the `task` name failed
-validation, the `blocked` list was given empty, or a TASK of that name already exists — SHALL NOT trigger a pass at all: nothing
+validation, the `blocked` list was given empty, the `target` was refused, a blocker has a
+different TARGET_BRANCH, a blocker's MANIFEST could not be read, the settings file needed to
+compare a blocker could not be read, or a TASK of that name already exists — SHALL NOT trigger a pass at all: nothing
 new entered the queue, so there is nothing for a pass to react to.
 
 `specs/schedule.md` already requires that "a scheduling pass is triggered by events... a TASK
