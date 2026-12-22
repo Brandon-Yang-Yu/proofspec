@@ -302,7 +302,7 @@ async function branchesTheSessionToolsAndAPassMeasureBy(settings: SettingsFile):
       },
     })
     if (pass.kind !== 'scheduled') throw new Error(`expected a scheduled report, got ${pass.kind}`)
-    const mergedByPass = pass.report.merged.map(task => task.replace(/^landed-in-/, ''))
+    const mergedByPass = pass.report.merged.map(({ task }) => task.replace(/^landed-in-/, ''))
 
     return {
       census: answeredBy[answered] ?? `an unnamed answer: ${answered}`,
@@ -422,7 +422,10 @@ it('answers every setting from a file holding all six keys', async () => {
 
   const fileSettings = { executor: 'claude', baseBranch: 'bDev', judgeBin: 'claude', judgeTimeoutMs: 45_000, maxSessions: 7, testRefactorSessions: 3 }
   expect(await settingsReadFrom(fileSettings)).toEqual({ ok: true, settings: fileSettings })
-}, 30_000)
+
+  // The census, settle_task, and a scheduling pass measure against the named branch too.
+  expect(await branchesTheSessionToolsAndAPassMeasureBy(fileSettings)).toEqual({ census: 'bDev', settleTask: 'bDev', pass: 'bDev' })
+}, 120_000)
 
 // Requirement: Project settings are read from one file at the queue root
 // Scenario: With no settings file, every key takes its default
@@ -705,7 +708,7 @@ it('measures against the branch the main checkout\'s settings file names, never 
   })
 
   if (pass.kind !== 'scheduled') throw new Error(`expected a scheduled report, got ${pass.kind}`)
-  expect(pass.report.merged).toEqual(['landed'])
+  expect(pass.report.merged).toEqual([{ task: 'landed', landedIn: development }])
 
   // The judge, run the way the bare CLI runs it but from inside the worktree: the main
   // checkout's program runs, never the one the worktree's copy names. The PATH reaches only
@@ -906,4 +909,4 @@ it('answers the file\'s settings — or the defaults — never the old environme
 
   // The bound: the default four of five ready TASKs, never the variable's seven.
   expect(await sessionsAPassStartsUnder('no file')).toEqual({ started: ['a', 'b', 'c', 'd'], deferred: ['e'] })
-}, 60_000)
+}, 120_000)

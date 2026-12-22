@@ -434,14 +434,15 @@ function renderRelationship(relationship: Relationship): string {
 
 /** What one scheduling pass did, as a person reads it. */
 function renderScheduled(plan: SchedulePlan): string {
-  const parts = [plan.merged, plan.pruned, plan.started, plan.blocked, plan.deferred, plan.raised]
+  const parts = [plan.merged, plan.pruned, plan.started, plan.blocked, plan.deferred, plan.waiting, plan.raised]
   if (parts.every(list => list.length === 0)) return 'nothing to do'
   const lines = [
-    ...plan.merged.map(task => `merged ${task} (branch landed in ${plan.baseBranch})`),
+    ...plan.merged.map(({ task, landedIn }) => `merged ${task} (branch landed in ${landedIn})`),
     ...plan.pruned.map(task => `pruned ${task}`),
     ...plan.started.map(task => `started ${task}`),
     ...plan.blocked.map(task => `blocked ${task} (a LEASE already stands)`),
     ...plan.deferred.map(task => `deferred ${task} (the live-session bound is reached)`),
+    ...plan.waiting.map(({ task, target }) => `waiting ${task} (no local branch is named ${target}, its target)`),
     ...plan.raised.map(relationship => `raised ${nodeLabel(relationship.node)}: ${relationship.tasks.join(', ')}`),
   ]
   return lines.join('\n')

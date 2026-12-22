@@ -54,6 +54,11 @@ it('answers where two revisions last agreed without checking either one out', as
   await repo.write('a.txt', 'b')
   await repo.git(['add', '-A'])
   await repo.git(['commit', '-m', 'on work'])
+  // Main moves on too, so the commit both agree on is the tip of neither.
+  await repo.git(['checkout', 'main'])
+  await repo.write('a.txt', 'c')
+  await repo.git(['add', '-A'])
+  await repo.git(['commit', '-m', 'on main'])
   // `git checkout`/`switch` always appends a reflog entry; the read-only plumbing
   // `mergeBase` is meant to use never does — so an unmoved reflog is direct proof nothing
   // was ever checked out, not just that the branch ended up back where it started.
@@ -96,8 +101,12 @@ it('answers every path either revision holds', async () => {
   await repo.git(['commit', '-m', 'add'])
 
   const result = await pathsAtEither({ cwd: repo.root, a: 'main', b: 'work', paths: ['specs'] })
+  // The branch's tree alone is the whole answer, so only asking both ways round shows that
+  // neither revision is left unread.
+  const swapped = await pathsAtEither({ cwd: repo.root, a: 'work', b: 'main', paths: ['specs'] })
 
   expect(result).toEqual({ ok: true, paths: ['specs/a.md', 'specs/b.md'] })
+  expect(swapped).toEqual({ ok: true, paths: ['specs/a.md', 'specs/b.md'] })
 })
 
 // Requirement: Two revisions can be compared without checking either one out

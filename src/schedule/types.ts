@@ -7,6 +7,9 @@ import type { Relationship } from '../inflight/index.ts'
  */
 export const BUILDING = 'building'
 
+/** The literal state word `enqueue` writes: the one a TASK is dispatched from. */
+export const QUEUED = 'queued'
+
 /** The literal state word an executor's own report leaves behind once its TASK's work is done
  * and every gate it touched is clean — the executor's claim, which git's ancestry check is
  * asked to prove before anyone acts on it. */
@@ -31,7 +34,8 @@ export type ScheduleTask = {
 }
 
 /** One TASK as the merged-state producer needs it: the literal state word — the executor's
- * own claim its work is done — and the branch whose landing in main is git's to confirm. */
+ * own claim its work is done — and the branch whose landing in its TARGET_BRANCH is git's to
+ * confirm. */
 export type MergeCandidate = {
   readonly task: string
   readonly word: string
@@ -75,14 +79,17 @@ export type ScheduleActions = {
 
 /** What one scheduling pass did. */
 export type SchedulePlan = {
-  /** The branch this pass measured `merged` against — the one the settings file names. */
-  readonly baseBranch: string
-  readonly merged: readonly string[]
+  /** The TASKs this pass settled, each with the branch it landed in: one pass can settle TASKs
+   * into different branches. */
+  readonly merged: readonly { readonly task: string; readonly landedIn: string }[]
   readonly pruned: readonly string[]
   readonly started: readonly string[]
   readonly blocked: readonly string[]
   /** TASKs the live-session bound left undispatched: still `queued`, carried no LEASE, and
    * dispatched by a later pass once a session has gone. */
   readonly deferred: readonly string[]
+  /** Queued TASKs, held ones included, whose named target is a branch that does not exist. None
+   * is started; a later pass dispatches it once the branch is back. */
+  readonly waiting: readonly { readonly task: string; readonly target: string }[]
   readonly raised: readonly Relationship[]
 }

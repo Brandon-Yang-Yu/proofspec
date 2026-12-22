@@ -181,9 +181,28 @@ The terminal form SHALL say the same things as the JSON one in each of the three
 person reading a work list wants the address to fetch by; one reading a requirement is walking
 their diff, so its scenarios stay in file order there.
 
-It compares against the branch point with the BASE_BRANCH by default, so run inside a
-task's worktree it answers "what did this branch touch"; `--since` names another revision. It
-counts the work as it stands — the working tree and files not yet added to git, not only
+With no `--since`, it SHALL find the TASK by the branch checked out where it runs: the
+queue entry, in the main checkout, whose MANIFEST's `branch` is that branch. It SHALL
+compare against the branch point with that TASK's TARGET_BRANCH. On a branch no queue entry
+names, it SHALL compare against the branch point with the BASE_BRANCH. So run inside a
+task's worktree it answers "what did this branch touch"; `--since` names another revision.
+
+With no `--since`, a TASK whose TARGET_BRANCH is not the BASE_BRANCH SHALL be compared against
+the branch point with its TARGET_BRANCH even when its branch has no commits of its own. So
+work that is in the TARGET_BRANCH but not yet published is never counted. On any other branch
+with no commits of its own, the command SHALL compare against the branch point with the
+published tip of the BASE_BRANCH, when there is one.
+
+With no `--since`, three cases SHALL be a cannot-run, and none of them SHALL fall back to the
+BASE_BRANCH:
+
+- The TARGET_BRANCH does not exist.
+- The command runs in a TASK's own worktree, `.proofspec/worktrees/<task>`, and that TASK's
+  MANIFEST cannot be read.
+- Two queue entries name the checked-out branch, and their TARGET_BRANCHes differ. The reason
+  SHALL name both TASKs. When their TARGET_BRANCH is the same, the command SHALL run.
+
+It counts the work as it stands — the working tree and files not yet added to git, not only
 what is committed — because in a worktree most of the work is uncommitted most of the time.
 
 A change that removed a PROOF is read from the base revision and named too, so a PROMISE
@@ -197,6 +216,10 @@ not a git repository, or a revision it cannot resolve — SHALL exit the cannot-
 <!-- scenarios: generated -->
 - "A KEY no touched requirement carries cannot run" → tests/cli/touched.test.ts
 - "A PROOF the change removed is named from the base revision" → tests/cli/touched.test.ts
+- "A TARGET_BRANCH that does not exist cannot run" → tests/cli/touched.test.ts
+- "A TASK branch with no commits of its own never counts unpublished work in its TARGET_BRANCH" → tests/cli/touched.test.ts
+- "A TASK that names no `target` cannot run when the BASE_BRANCH does not exist" → tests/cli/touched.test.ts
+- "A TASK's own worktree whose MANIFEST cannot be read cannot run" → tests/cli/touched.test.ts
 - "A change committed since the branch left the BASE_BRANCH is counted" → tests/cli/touched.test.ts
 - "A change inside a PROOF names the scenario and where its requirement is written" → tests/cli/touched.test.ts
 - "A changed file that cannot be read back cannot run" → tests/cli/touched.test.ts
@@ -206,21 +229,29 @@ not a git repository, or a revision it cannot resolve — SHALL exit the cannot-
 - "A line deleted outside every PROOF reaches no scenario" → tests/cli/touched.test.ts
 - "A main with no configured upstream measures from where origin stands" → tests/cli/touched.test.ts
 - "A requirement no CAPABILITY_FILE declares carries no prose" → tests/cli/touched.test.ts
+- "A revision given on the command line is used where the TARGET_BRANCH could not be settled" → tests/cli/touched.test.ts
 - "A revision given on the command line replaces the branch point" → tests/cli/touched.test.ts
 - "A scenario proven inside a shared test carries every run of lines that prove it" → tests/cli/touched.test.ts
 - "A step deleted beside an edited PROOF says both changed" → tests/cli/touched.test.ts
 - "A step deleted from the Gherkin says the CLAIM changed" → tests/cli/touched.test.ts
 - "A test file not yet added to git is counted" → tests/cli/touched.test.ts
 - "A touched scenario carries the source of the lines that prove it" → tests/cli/touched.test.ts
+- "Another TASK's unreadable MANIFEST does not stop the command" → tests/cli/touched.test.ts
+- "On a TASK's branch the change is measured from where it left the TASK's TARGET_BRANCH" → tests/cli/touched.test.ts
+- "On a branch no queue entry names the change is measured from the BASE_BRANCH" → tests/cli/touched.test.ts
+- "On any other branch with no commits of its own the change is measured from the BASE_BRANCH's published tip" → tests/cli/touched.test.ts
 - "On main the default base is where main's upstream stands" → tests/cli/touched.test.ts
 - "One requirement holds every scenario of it the change touched" → tests/cli/touched.test.ts
 - "Requirements come back in capability then requirement order" → tests/cli/touched.test.ts
+- "The TASK is found by the branch checked out, wherever that checkout stands" → tests/cli/touched.test.ts
 - "The lines that prove nothing are counted in the work list and asked for on their own" → tests/cli/touched.test.ts
 - "The requirement a touched scenario proves carries the prose written under it" → tests/cli/touched.test.ts
 - "The terminal form of one requirement says how to record either verdict" → tests/cli/touched.test.ts
 - "The terminal form of the lines that prove nothing carries them" → tests/cli/touched.test.ts
 - "The touched command answers with one entry for each requirement it reached" → tests/cli/touched.test.ts
 - "Touched scenarios come back in file order" → tests/cli/touched.test.ts
+- "Two queue entries naming the checked-out branch with different TARGET_BRANCHes cannot run" → tests/cli/touched.test.ts
+- "Two queue entries naming the checked-out branch with the same TARGET_BRANCH do run" → tests/cli/touched.test.ts
 <!-- /scenarios -->
 
 ### Requirement: The touched command holds the gate until every PROMISE it reached has been judged
@@ -527,10 +558,31 @@ fall behind or differ, so reading it would let two places hold two different set
 
 Wherever the tools ask git about the BASE_BRANCH, they SHALL read its name from the
 `baseBranch` key of the settings file at the queue root, taking `main` when the key is
-absent. The diff base `touched` measures a change from, the branch the inflight graph's
+absent. The diff base `touched` measures a change from, the diff base `impact` measures a
+change from, the branch the inflight graph's
 census measures each TASK against, the landed check a scheduling pass runs, and the landed
-check `settle_task` runs SHALL all read one resolution of the name. No two of them measure
+check `settle_task` runs SHALL all read one resolution of the name. For one TASK, each of
+them SHALL ask about that TASK's TARGET_BRANCH, so no two of them measure one TASK
 against different branches.
+
+With no `--since`, `impact` SHALL find the TASK by the branch checked out where it runs: the
+queue entry, in the main checkout, whose MANIFEST's `branch` is that branch. It SHALL
+measure from where that branch left the TASK's TARGET_BRANCH. On a branch no queue entry
+names, it SHALL measure from where that branch left the BASE_BRANCH.
+
+With no `--since`, a TASK whose TARGET_BRANCH is not the BASE_BRANCH SHALL be measured from
+where its branch left its TARGET_BRANCH even when its branch has no commits of its own. On any
+other branch with no commits of its own, `impact` SHALL measure from where the branch left the
+published tip of the BASE_BRANCH, when there is one.
+
+With no `--since`, three cases SHALL be a cannot-run, and none of them SHALL fall back to the
+BASE_BRANCH:
+
+- The TARGET_BRANCH does not exist.
+- `impact` runs in a TASK's own worktree, `.proofspec/worktrees/<task>`, and that TASK's
+  MANIFEST cannot be read.
+- Two queue entries name the checked-out branch, and their TARGET_BRANCHes differ. The reason
+  SHALL name both TASKs. When their TARGET_BRANCH is the same, `impact` SHALL run.
 
 The name of the branch a repo builds its work on is a fact about the repo, not about the
 tool. A repo whose development branch carries another name sets `baseBranch` in its
@@ -538,10 +590,24 @@ settings file. Two places that each spelled the name for themselves would ask ab
 different branches once the setting is made.
 
 <!-- scenarios: generated -->
+- "A TARGET_BRANCH that does not exist is a cannot-run for impact" → tests/cli/base-branch.test.ts
+- "A TASK that names no `target` is a cannot-run for impact when the BASE_BRANCH does not exist" → tests/cli/base-branch.test.ts
+- "A TASK's own worktree whose MANIFEST cannot be read is a cannot-run for impact" → tests/cli/base-branch.test.ts
+- "A revision given on the command line is what impact measures from where the TARGET_BRANCH could not be settled" → tests/cli/base-branch.test.ts
 - "A scheduling pass settles a mergeable TASK whose branch landed in the branch the settings file names" → tests/cli/base-branch.test.ts
+- "Another TASK's unreadable MANIFEST does not stop impact" → tests/cli/base-branch.test.ts
+- "Every place asks about the branch a TASK's `target` names" → tests/cli/base-branch.test.ts
+- "Every place reads the branch when a tag shares the TARGET_BRANCH's name" → tests/cli/base-branch.test.ts
 - "Naming no branch, every place takes main" → tests/cli/base-branch.test.ts
+- "On a TASK branch with no commits of its own impact never counts unpublished work in its TARGET_BRANCH" → tests/cli/base-branch.test.ts
+- "On a TASK's branch impact measures from where it left the TASK's TARGET_BRANCH" → tests/cli/base-branch.test.ts
+- "On a branch no queue entry names impact measures from the BASE_BRANCH" → tests/cli/base-branch.test.ts
+- "On any other branch with no commits of its own impact measures from the BASE_BRANCH's published tip" → tests/cli/base-branch.test.ts
 - "The census measures each TASK against the branch the settings file names" → tests/cli/base-branch.test.ts
+- "The diff base impact measures from is the branch the settings file names" → tests/cli/base-branch.test.ts
 - "The diff base touched measures from is the branch the settings file names" → tests/cli/base-branch.test.ts
+- "Two queue entries naming the checked-out branch with different TARGET_BRANCHes are a cannot-run for impact" → tests/cli/base-branch.test.ts
+- "Two queue entries naming the checked-out branch with the same TARGET_BRANCH let impact run" → tests/cli/base-branch.test.ts
 - "settle_task settles a TASK whose branch landed in the branch the settings file names" → tests/cli/base-branch.test.ts
 <!-- /scenarios -->
 
@@ -552,7 +618,7 @@ out: where their histories last agreed, which paths under a pathspec differ betw
 every path either one holds, and whether one is an ancestor of the other.
 
 The inflight graph asks this of two revisions neither of which is checked out — a task's own
-branch against another task's, or against the BASE_BRANCH — without disturbing whatever the caller
+branch against another task's, or against its own TARGET_BRANCH — without disturbing whatever the caller
 has checked out.
 
 <!-- scenarios: generated -->

@@ -37,16 +37,20 @@ live.
 - "A held TASK is never ready to dispatch, however queued its own word is" → tests/schedule/lease.test.ts
 <!-- /scenarios -->
 
-### Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
+### Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 
 A scheduling pass SHALL settle a TASK when both conditions hold: the TASK's current state
-word is `mergeable`, and its MANIFEST's `branch` is an ancestor of the BASE_BRANCH. A settle
+word is `mergeable`, and its MANIFEST's `branch` is an ancestor of its own TARGET_BRANCH.
+Landing in a branch that is not its TARGET_BRANCH SHALL NOT meet the second condition, even
+when that branch is the BASE_BRANCH.
+A TARGET_BRANCH that does not exist SHALL NOT meet it either. A settle
 SHALL rewrite the TASK's state file to `merged`, remove its worktree at its conventional path,
 and kill its same-named tmux session on the dedicated server, in that order — so a TASK the
 queue has settled leaves nothing checked out behind it. Both conditions SHALL be checked
 fresh from git at the moment of the settle, never from bookkeeping. A TASK failing either
 condition SHALL keep its state word exactly as it stands, with nothing removed and nothing
-killed. The settle has two callers: a scheduling pass runs it for every TASK it visits, and
+killed. The pass's text answer SHALL name, for each TASK it settled, the branch that TASK
+landed in. The settle has two callers: a scheduling pass runs it for every TASK it visits, and
 the `settle_task` tool (`specs/progress.md`) runs the same settle from inside the executor
 session that just merged — the pass is the backstop, not the only hand. The session kill
 SHALL go through a detached reaper process with a short delay, so the settle answers its
@@ -62,7 +66,7 @@ time a pass runs. Neither caller is trusted on its word: the settle verifies bot
 conditions from git itself.
 
 Both conditions are required because each covers the other's blind spot. A branch is an
-ancestor of the BASE_BRANCH from the moment it is cut, so ancestry alone would mark a freshly
+ancestor of its TARGET_BRANCH from the moment it is cut, so ancestry alone would mark a freshly
 queued TASK `merged` before any work happened; the `mergeable` word is the executor's own
 claim the work is done. And `mergeable` alone is only a claim — the landing in git is
 the proof, which is exactly what the ancestor check supplies.
@@ -83,12 +87,18 @@ and asks nothing of a human.
 - "A TASK held on a mergeable TASK whose branch has landed is dispatched by the same pass that settles it" → tests/schedule/end-to-end.test.ts
 - "A TASK whose branch has landed but whose word is not mergeable keeps its state word exactly as it stands" → tests/schedule/end-to-end.test.ts
 - "A landed branch alone does not settle a TASK whose word is not mergeable" → tests/schedule/merge.test.ts
-- "A mergeable TASK whose branch has landed in the BASE_BRANCH is named for settling" → tests/schedule/merge.test.ts
-- "A mergeable TASK whose branch has not landed in the BASE_BRANCH is not named for settling" → tests/schedule/merge.test.ts
-- "A mergeable TASK whose branch has not landed in the BASE_BRANCH keeps its state word exactly as it stands" → tests/schedule/end-to-end.test.ts
-- "A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH" → tests/schedule/end-to-end.test.ts
+- "A mergeable TASK that landed in the BASE_BRANCH but not in the branch its `target` names is not settled" → tests/schedule/end-to-end.test.ts
+- "A mergeable TASK that names no `target` is not settled by landing in another branch" → tests/schedule/end-to-end.test.ts
+- "A mergeable TASK that names no `target` is not settled when the BASE_BRANCH does not exist" → tests/schedule/end-to-end.test.ts
+- "A mergeable TASK whose TARGET_BRANCH does not exist is not settled" → tests/schedule/end-to-end.test.ts
+- "A mergeable TASK whose branch has landed in its TARGET_BRANCH is named for settling" → tests/schedule/merge.test.ts
+- "A mergeable TASK whose branch has not landed in its TARGET_BRANCH is not named for settling" → tests/schedule/merge.test.ts
+- "A mergeable TASK whose branch has not landed in its TARGET_BRANCH keeps its state word exactly as it stands" → tests/schedule/end-to-end.test.ts
+- "A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH" → tests/schedule/end-to-end.test.ts
+- "One pass settles two TASKs that landed in two different branches" → tests/schedule/end-to-end.test.ts
 - "The landed check is made fresh from git on each pass, never from bookkeeping" → tests/schedule/end-to-end.test.ts
 - "The pass's settle kills the TASK's session through the reaper, so the pass has already answered when the kill lands" → tests/schedule/end-to-end.test.ts
+- "The pass's text answer names, for each TASK it settled, the branch that TASK landed in" → tests/schedule/end-to-end.test.ts
 - "The settled TASK's tmux session is killed on the dedicated server" → tests/schedule/session.test.ts
 - "The settled TASK's worktree is removed from its conventional path, freeing its branch for a later dispatch" → tests/schedule/session.test.ts
 <!-- /scenarios -->
@@ -137,6 +147,12 @@ Dispatching a TASK ready to build SHALL start exactly one headed, interactive ex
 session for it — never zero, never two — by first taking a LEASE scoped to that TASK alone,
 and starting the session only once the LEASE is held.
 
+A TASK whose MANIFEST names a `target` SHALL NOT be ready while that TARGET_BRANCH does not
+exist. A scheduling pass SHALL start no session for it, SHALL take no LEASE on it, and SHALL
+leave its state word `queued`. So a later pass starts it once the branch is back. The pass's
+text answer SHALL name the TASK and the missing branch. Every other ready TASK SHALL still be
+dispatched.
+
 Two scheduling passes finding the same ready TASK is the ordinary case this design expects,
 not a rare race to guard against after the fact — nothing here promises only one pass will
 ever run. A LEASE scoped to the one TASK, rather than a lock over the whole queue, is what
@@ -145,11 +161,18 @@ TASK's dispatch hostage to the LEASE on one.
 
 <!-- scenarios: generated -->
 - "A TASK already building is not ready to dispatch again" → tests/schedule/lease.test.ts
-- "A queued, unheld TASK is ready" → tests/schedule/lease.test.ts
+- "A TASK waiting on a missing target branch does not stop another ready TASK from being dispatched" → tests/schedule/end-to-end.test.ts
+- "A later pass starts the TASK once its target branch is back" → tests/schedule/end-to-end.test.ts
+- "A pass whose only queued TASK waits on a missing target branch runs with no startSession action given" → tests/schedule/end-to-end.test.ts
+- "A queued TASK that names no `target` is started even when no branch has the BASE_BRANCH's name" → tests/schedule/end-to-end.test.ts
+- "A queued TASK whose `target` names a branch that does not exist is not started" → tests/schedule/end-to-end.test.ts
+- "A queued, unheld TASK that names no `target` is ready" → tests/schedule/lease.test.ts
 - "A ready TASK starts a session and takes a LEASE" → tests/schedule/end-to-end.test.ts
 - "A ready TASK with no LEASE decides to take one" → tests/schedule/lease.test.ts
 - "A ready TASK with no startSession action given cannot run" → tests/schedule/end-to-end.test.ts
 - "A second pass finding an unexpired LEASE decides to block" → tests/schedule/lease.test.ts
+- "The pass's text answer names a TASK waiting on a missing target branch, and the branch" → tests/schedule/end-to-end.test.ts
+- "The pass's text answer names a held TASK whose target branch is missing, and the branch" → tests/schedule/end-to-end.test.ts
 - "The real command blocks a second pass from starting a second session for a ready TASK" → tests/schedule/end-to-end.test.ts
 - "Two passes racing at the same instant still start exactly one session" → tests/schedule/end-to-end.test.ts
 <!-- /scenarios -->
@@ -339,7 +362,7 @@ it should park on and ask about. `.pi/agents/executor.md` carries that persona; 
 frontmatter is metadata for a spawner, not prompt prose, so it is stripped before the body
 is handed over. The persona is read from this tool's own checkout, never the TASK's
 worktree: the executor's instructions are an operational convention this checkout keeps,
-not something a TASK's own branch — cut from `main` at some earlier, possibly stale, point
+not something a TASK's own branch — cut from its TARGET_BRANCH at some earlier, possibly stale, point
 — gets to redefine for itself.
 
 <!-- scenarios: generated -->

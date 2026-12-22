@@ -6,12 +6,14 @@ import type { CensusRead } from '../cli/census.ts'
 import { readCommandSettings } from '../cli/command-settings.ts'
 import { piJudge } from '../cli/judge.ts'
 import { stderrNotifyHuman } from '../cli/notify.ts'
-import { appendPhaseHistory, enqueue, readPhase, writeHeartbeat, writePhase, writeState } from '../cli/queue.ts'
+import { appendPhaseHistory, enqueue, readManifests, readPhase, readState, writeHeartbeat, writePhase, writeState } from '../cli/queue.ts'
 import { schedule } from '../cli/run.ts'
 import { liveSessionCount, tmuxStartSession } from '../cli/session.ts'
 import { settleTask } from '../cli/settle.ts'
 import type { FireSchedulingPass, SchedulingPassPlan, SettleResult } from '../cli/settle.ts'
+import { localBranch } from '../cli/target.ts'
 import type { Outcome } from '../cli/types.ts'
+import { stateOf } from '../inflight/index.ts'
 import type { BlockedBy, Manifest } from '../inflight/index.ts'
 import { BUILDING } from '../schedule/types.ts'
 import type { ScheduleActions } from '../schedule/index.ts'
@@ -205,7 +207,8 @@ export async function runReportTaskPhase(env: ReportEnv, phase: string, round?: 
  */
 export async function runSettleTask(env: ReportEnv, fireSchedulingPass?: FireSchedulingPass): Promise<SettleResult> {
   // The session stands in its TASK's worktree, whose branch may carry its own stale copy of
-  // the settings file: the base it settles against is the one the handed queue root names.
+  // the settings file: the BASE_BRANCH, which a TASK naming no target settles against, is the
+  // one the handed queue root names.
   const settings = readSettings(env.queueRoot)
   if (!settings.ok) return { ok: false, reason: `TASK ${env.task} cannot be settled: ${settings.reason}` }
   return settleTask({ queueRoot: env.queueRoot, task: env.task, baseBranch: settings.settings.baseBranch, fireSchedulingPass })
@@ -246,6 +249,7 @@ export type EnqueueTaskInput = {
   readonly intentRef: string
   readonly branch: string
   readonly blocked?: readonly BlockedBy[]
+  readonly target?: string
 }
 
 /** Whether a TASK name is safe to use as a filesystem path segment at all. */
@@ -270,14 +274,15 @@ export function checkTaskName(task: string): TaskNameCheck {
 }
 
 /** Maps `enqueue_task`'s flattened input onto the exact `Manifest` shape `readManifest` parses:
- *  a `blocked` omitted writes no field at all, and one given is written exactly as given,
- *  entry for entry. An empty list has no MANIFEST to map onto; `runEnqueueTask` refuses it
+ *  a `blocked` or `target` omitted writes no field at all, and one given is written exactly as
+ *  given, entry for entry. An empty list has no MANIFEST to map onto; `runEnqueueTask` refuses it
  *  first, so reaching here with one is a caller's bug. */
 export function manifestFrom(input: EnqueueTaskInput): Manifest {
-  if (input.blocked === undefined) return { intentRef: input.intentRef, branch: input.branch }
+  const named = input.target === undefined ? {} : { target: input.target }
+  if (input.blocked === undefined) return { intentRef: input.intentRef, branch: input.branch, ...named }
   const [first, ...rest] = input.blocked
   if (first === undefined) throw new Error('manifestFrom was handed an empty blocked list, which must be refused before mapping')
-  return { intentRef: input.intentRef, branch: input.branch, blocked: [first, ...rest] }
+  return { intentRef: input.intentRef, branch: input.branch, blocked: [first, ...rest], ...named }
 }
 
 export type EnqueueTaskResult =
@@ -335,10 +340,71 @@ async function realFireSchedulingPass(plan: SchedulingPassPlan): Promise<void> {
 }
 
 /**
- * The whole of `enqueue_task`'s own job: validate the TASK name and the `blocked` list,
- * flatten the input onto a real `Manifest`, then answer exactly what `enqueue()` answers — its own write outcome is
- * `enqueue()`'s to decide, not re-judged here. Once a TASK is genuinely newly queued, a
- * scheduling pass runs immediately — the event `specs/schedule.md` already names, closed here
+ * Whether the given `target` is one a TASK can be built on: a local branch, and not the TASK's
+ * own. A TASK aimed at its own branch would count as landed before any work was done.
+ */
+async function checkTarget(cwd: string, input: EnqueueTaskInput): Promise<{ readonly ok: true } | Refusal> {
+  if (input.target === undefined) return { ok: true }
+  if (input.target === input.branch) {
+    return { ok: false, reason: `target "${input.target}" is the TASK's own branch: name the branch the work merges into` }
+  }
+  const target = await localBranch(cwd, input.target)
+  return target.ok ? { ok: true } : { ok: false, reason: target.reason }
+}
+
+/**
+ * Whether every TASK this one waits for lands where this one starts from. A hold releases when
+ * the blocker lands in its own TARGET_BRANCH, so behind a different one this TASK would start on
+ * a branch that lacks the work it waited for. A blocker whose MANIFEST cannot be read is refused
+ * even once merged, because nobody can tell which branch it went to.
+ */
+async function checkBlockers(cwd: string, input: EnqueueTaskInput): Promise<{ readonly ok: true } | Refusal> {
+  if (input.blocked === undefined) return { ok: true }
+  const queue = await readManifests(cwd)
+  if (!queue.ok) return queue
+
+  for (const { task: blocker } of input.blocked) {
+    const entry = queue.entries.find(one => one.task === blocker)
+    if (entry === undefined) continue
+    if (!entry.read.ok) {
+      return { ok: false, reason: `blocker ${blocker} has a MANIFEST that cannot be read, so its target is not known: ${entry.read.reason}` }
+    }
+    // Only the word `merged` reads as merged, so an entry with no state file is still in flight.
+    if (stateOf((await readState(cwd, blocker)) ?? '') === 'merged') continue
+    const compared = await checkSameTarget(cwd, { ownTarget: input.target, blocker, blockerTarget: entry.read.manifest.target })
+    if (!compared.ok) return compared
+  }
+  return { ok: true }
+}
+
+/** Compares TARGET_BRANCHes, not raw fields: naming none and naming the BASE_BRANCH are the same
+ *  one. The settings file is read only when just one side names a target, so a broken one
+ *  refuses no call that never needed the BASE_BRANCH's name. */
+async function checkSameTarget(
+  cwd: string,
+  targets: { readonly ownTarget: string | undefined; readonly blocker: string; readonly blockerTarget: string | undefined },
+): Promise<{ readonly ok: true } | Refusal> {
+  const { ownTarget, blocker, blockerTarget } = targets
+  if (ownTarget === blockerTarget) return { ok: true }
+  const refuseDifferent = (ownBranch: string, blockerBranch: string): Refusal => ({
+    ok: false,
+    reason: `blocker ${blocker} has a different target branch: it lands in ${blockerBranch}, and this TASK starts from ${ownBranch}. Bring one branch into the other first, then queue this TASK`,
+  })
+  if (ownTarget !== undefined && blockerTarget !== undefined) return refuseDifferent(ownTarget, blockerTarget)
+
+  const settings = await readCommandSettings(cwd)
+  if (!settings.ok) return settings
+  const { baseBranch } = settings.settings
+  const ownBranch = ownTarget ?? baseBranch
+  const blockerBranch = blockerTarget ?? baseBranch
+  return ownBranch === blockerBranch ? { ok: true } : refuseDifferent(ownBranch, blockerBranch)
+}
+
+/**
+ * The whole of `enqueue_task`'s own job: validate the TASK name, the `blocked` list with the
+ * TASKs it names, and the `target`, flatten the input onto a real `Manifest`, then answer
+ * exactly what `enqueue()` answers — its own write outcome is `enqueue()`'s to decide, not
+ * re-judged here. Once a TASK is genuinely newly queued, a scheduling pass runs immediately — the event `specs/schedule.md` already names, closed here
  * (`specs/handoff.md`, "A successful enqueue immediately triggers a scheduling pass"). A
  * refusal to enqueue returns before that pass ever runs: nothing new entered the queue.
  */
@@ -350,6 +416,10 @@ export async function runEnqueueTask(cwd: string, input: EnqueueTaskInput, sched
   if (input.blocked !== undefined && input.blocked.length === 0) {
     return { ok: false, reason: 'blocked is an empty list: leave blocked out when nothing blocks this TASK' }
   }
+  const target = await checkTarget(cwd, input)
+  if (!target.ok) return target
+  const blockers = await checkBlockers(cwd, input)
+  if (!blockers.ok) return blockers
 
   const manifest = manifestFrom(input)
   const result = await enqueue(cwd, input.task, manifest)
@@ -405,6 +475,10 @@ const ENQUEUE_TASK_PARAMETERS = {
         required: ['task', 'reason'],
       },
     },
+    target: {
+      type: 'string',
+      description: 'The local branch this TASK is cut from, measured against, and merged into; leave it out for the BASE_BRANCH the settings file names',
+    },
   },
   required: ['task', 'intentRef', 'branch'],
 } as const
@@ -449,14 +523,14 @@ export const TOOL_SURFACE: readonly ToolRegistration[] = [
   {
     name: 'enqueue_task',
     label: 'Enqueue Task',
-    description: "Hands a TASK off to ProofSpec's queue, creating its MANIFEST and initial queued state.",
+    description: "Hands a TASK off to ProofSpec's queue, creating its MANIFEST and initial queued state. Refuses a target that is not a local branch or is the TASK's own branch, and a blocker still in flight with a different target branch.",
     parameters: ENQUEUE_TASK_PARAMETERS,
   },
   {
     name: 'census_in_flight',
     label: 'Census In-Flight',
     description:
-      'Answers what every in-flight TASK has rewritten in specs/*.md on its own branch, relative to the BASE_BRANCH — so a census can draft against the freshest view, not a main that is about to be stale.',
+      'Answers what every in-flight TASK has rewritten in specs/*.md on its own branch, relative to that TASK\'s own TARGET_BRANCH — so a census can draft against the freshest view, not a branch that is about to be stale.',
     parameters: CENSUS_IN_FLIGHT_PARAMETERS,
   },
   {
@@ -474,7 +548,7 @@ export const TOOL_SURFACE: readonly ToolRegistration[] = [
   {
     name: 'settle_task',
     label: 'Settle Task',
-    description: 'Settles this session\'s own TASK once its merge has landed in the BASE_BRANCH: re-verifies from git that the TASK is mergeable and its branch is an ancestor of that branch, then rewrites the state to merged, fires one best-effort scheduling pass against the queue root — detached, so it survives the teardown — removes the TASK\'s worktree, and kills this session through a delayed reaper. Refuses, touching nothing, when either condition fails.',
+    description: 'Settles this session\'s own TASK once its merge has landed in its own TARGET_BRANCH (the branch its MANIFEST\'s target names, else the BASE_BRANCH): re-verifies from git that the TASK is mergeable and its branch is an ancestor of that branch, then rewrites the state to merged, fires one best-effort scheduling pass against the queue root — detached, so it survives the teardown — removes the TASK\'s worktree, and kills this session through a delayed reaper. Refuses, touching nothing, when either condition fails.',
     parameters: SETTLE_TASK_PARAMETERS,
   },
 ]

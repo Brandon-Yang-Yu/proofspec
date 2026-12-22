@@ -98,15 +98,14 @@ it('names each blocked name the queue does not hold as its own problem, not a br
   expect(JSON.stringify(graph)).not.toMatch(/ancest/i)
 })
 
-// Requirement: The graph reads each in-flight TASK from the BASE_BRANCH
-// Scenario: A TASK whose `blocked` names a merged TASK measures against the BASE_BRANCH even
-//           though its own branch was built on the merged TASK's
+// Requirement: The graph reads each in-flight TASK from its TARGET_BRANCH
+// Scenario: A TASK whose `blocked` names a merged TASK is measured against its TARGET_BRANCH even though its own branch was built on the merged TASK's
 // GIVEN a TASK whose `blocked` names a TASK that has since merged, while its own branch was
 //       built on top of the merged TASK's
-// WHEN the census reads what the dependent TASK rewrote
-// THEN it is measured from the BASE_BRANCH, not the merged branch, so work the BASE_BRANCH
+// WHEN the graph reads what the dependent TASK changed
+// THEN it is measured from its TARGET_BRANCH, not the merged branch, so work the TARGET_BRANCH
 //      already holds is not counted twice
-it('measures against the BASE_BRANCH, not the merged branch, when blocked names a merged TASK', async () => {
+it('measures against its TARGET_BRANCH, not the merged branch, when blocked names a merged TASK', async () => {
   const repo = await makeGitRepo({ 'specs/a.md': '# a\n', 'specs/b.md': '# b\n' })
   await enterTask(repo, 'a', { edit: 'specs/a.md' })
   await repo.write('.proofspec/dispatch/a/state', 'merged')
@@ -129,6 +128,38 @@ it('measures against the BASE_BRANCH, not the merged branch, when blocked names 
   // Once the BASE_BRANCH holds a's work, b's writes no longer count it a second time.
   const bAfterLanding = landed.tasks.find(one => one.task === 'b')
   expect(bAfterLanding?.writes).toEqual([{ kind: 'capability', name: 'b' }])
+
+  // The same history, with both TASKs targeting a branch that holds work the BASE_BRANCH does not.
+  const targeting = await makeGitRepo({ 'specs/a.md': '# a\n', 'specs/b.md': '# b\n', 'specs/epic.md': '# epic\n' })
+  await targeting.git(['checkout', '-b', 'epic/parser'])
+  await targeting.write('specs/epic.md', '# epic\n\nchanged on epic/parser\n')
+  await targeting.git(['commit', '-am', 'epic/parser: edit'])
+  await enterTask(targeting, 'a', { edit: 'specs/a.md', onto: 'epic/parser' })
+  await targeting.write(
+    '.proofspec/dispatch/a/MANIFEST',
+    JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/a', target: 'epic/parser' }),
+  )
+  await targeting.write('.proofspec/dispatch/a/state', 'merged')
+  await enterTask(targeting, 'b', { edit: 'specs/b.md', onto: 'work/a' })
+  await targeting.write(
+    '.proofspec/dispatch/b/MANIFEST',
+    JSON.stringify({
+      intentRef: 'docs/x.md',
+      branch: 'work/b',
+      target: 'epic/parser',
+      blocked: { task: 'a', reason: "needs a's work" },
+    }),
+  )
+
+  const beforeLanding = graphOf(await inflight({ cwd: targeting.root })).tasks.find(one => one.task === 'b')
+  expect(beforeLanding?.writes).toEqual([{ kind: 'capability', name: 'a' }, { kind: 'capability', name: 'b' }])
+
+  // a lands on its TARGET_BRANCH alone, so only a measure from there stops counting it.
+  await targeting.git(['checkout', 'epic/parser'])
+  await targeting.git(['merge', '--no-ff', '-m', 'land a', 'work/a'])
+  await targeting.git(['checkout', 'main'])
+  const afterLanding = graphOf(await inflight({ cwd: targeting.root })).tasks.find(one => one.task === 'b')
+  expect(afterLanding?.writes).toEqual([{ kind: 'capability', name: 'b' }])
 })
 
 // Requirement: The graph reports a reopened edge to every other CAPABILITY_FILE a changed TERM reaches

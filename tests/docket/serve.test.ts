@@ -90,7 +90,9 @@ it('answers the page at / with the docket computed at that moment', async () => 
   expect(page).toContain('test-review')
   expect(page).toContain('<td><span class="phase">test-review</span></td><td>2</td>')
   expect(page).toContain('phase totals')
-  expect(page).toContain('no phases')
+  // Read off the one shipped row's own last cell: the inline script spells the same words.
+  const rows = /<tbody id="rows">([\s\S]*?)<\/tbody>/.exec(page)?.[1]
+  expect(rows).toMatch(/^<tr><td>alpha<\/td>.*<td>(?:<[^>]*>)*no phases(?:<[^>]*>)*<\/tr>$/)
   expect(json.rows).toEqual([
     expect.objectContaining({ task: 'alpha', phase: 'test-review', round: 2, phaseAgeSeconds: 25 * 60, phaseHistory: null, phaseAccount: null }),
   ])
@@ -356,7 +358,11 @@ it('answers an empty archive as an empty list of records', async () => {
 // THEN the record's settled moment follows the file's new write time — every number is computed on the request that asks for it, never held from an earlier answer
 it('computes the archive answer fresh on each request', async () => {
   const { repo, served } = await serveOver({})
-  await writeArchived(repo.root, 'first', { enqueuedAt: ENQUEUED_AT, settledAt: SETTLED_AT })
+  const history = [
+    { phase: 'test-red', round: 1, since: ENQUEUED_AT.getTime() },
+    { phase: 'build-green', round: 2, since: Date.parse('2025-01-01T10:00:00.000Z') },
+  ]
+  await writeArchived(repo.root, 'first', { enqueuedAt: ENQUEUED_AT, settledAt: SETTLED_AT, history })
   const first = await archiveAnswer(served.port)
 
   const moved = new Date('2025-01-01T11:00:00.000Z')
@@ -366,6 +372,16 @@ it('computes the archive answer fresh on each request', async () => {
   expect(second.records[0]?.settledAt).toBe(moved.toISOString())
   expect(second.records[0]?.livedSeconds).toBe(120 * 60)
   expect(first.records[0]?.settledAt).toBe(SETTLED_AT.toISOString())
+  // The account's last run ends at the settled moment, so it moves with it.
+  expect(first.records[0]?.phaseAccount?.map(entry => entry.totalSeconds)).toEqual([60 * 60, 30 * 60])
+  expect(second.records[0]?.phaseAccount?.map(entry => entry.totalSeconds)).toEqual([60 * 60, 60 * 60])
+
+  // The enqueued moment is read again too, and the lived span with it.
+  const enqueuedEarlier = new Date('2025-01-01T08:30:00.000Z')
+  await utimes(join(repo.root, '.proofspec', 'archive', 'first', 'MANIFEST'), enqueuedEarlier, enqueuedEarlier)
+  const third = await archiveAnswer(served.port)
+  expect(third.records[0]?.enqueuedAt).toBe(enqueuedEarlier.toISOString())
+  expect(third.records[0]?.livedSeconds).toBe(150 * 60)
 })
 
 // Requirement: The page answers the archive of completed TASKs

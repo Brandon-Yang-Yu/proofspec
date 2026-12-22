@@ -157,3 +157,66 @@ it('reads a blocked listing several whole entries, every entry in order', () => 
   expect(result.ok).toBe(true)
   expect(result.ok && result.manifest.blocked).toEqual(blocked)
 })
+
+// Requirement: A MANIFEST that cannot stand is refused, naming why
+// Scenario: A `target` that is present but is not a non-empty string is refused, naming `target`
+// GIVEN whole MANIFESTs that each hold a `target` which is, in turn, an empty string, a number,
+//       true, null, a list, and an object
+// WHEN each MANIFEST is read
+// THEN every one of them is refused with a reason naming `target`, and none reads as a MANIFEST
+//      that names no target
+it('refuses a target that is present but is not a non-empty string, naming target', () => {
+  // The list and the object each hold a usable name, so a reader that unwraps them would be caught.
+  const badTargets: readonly unknown[] = ['', 7, true, null, ['release/2.x'], { branch: 'release/2.x' }]
+
+  for (const target of badTargets) {
+    const result = readManifest(JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/a', target }))
+
+    const written = `target: ${JSON.stringify(target)}`
+    expect(result.ok, written).toBe(false)
+    expect(!result.ok && result.reason, written).toContain('target')
+  }
+})
+
+// Requirement: A MANIFEST that cannot stand is refused, naming why
+// Scenario: A MANIFEST with no `target` is not refused, and reads as naming no target
+// GIVEN MANIFESTs with no `target`: one with no `blocked`, one whose `blocked` is a list, and one
+//       whose `blocked` is in the older single form
+// WHEN each MANIFEST is read
+// THEN none is refused, and each reads as naming no target
+it('reads a MANIFEST with no target as naming no target', () => {
+  const entry = { task: 'other', reason: 'needs it' }
+
+  for (const blockedField of [{}, { blocked: [entry] }, { blocked: entry }]) {
+    const result = readManifest(JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/a', ...blockedField }))
+
+    const written = JSON.stringify(blockedField)
+    expect(result.ok, written).toBe(true)
+    expect(result.ok && result.manifest.target, written).toBeUndefined()
+  }
+})
+
+// Requirement: A MANIFEST that cannot stand is refused, naming why
+// Scenario: A `target` naming a branch is read exactly as written
+// GIVEN MANIFESTs whose `target` names a branch: one with no `blocked`, one whose `blocked` is a
+//       list, and one whose `blocked` is in the older single form
+// WHEN each MANIFEST is read
+// THEN each reads as naming exactly that target, with its `blocked` read as before
+it('reads a target naming a branch exactly as written', () => {
+  const entry = { task: 'other', reason: 'needs it' }
+  // Mixed case and slashes, so a reader that tidies the name would be caught.
+  const cases = [
+    { fields: { target: 'Release/2.x' }, blocked: undefined },
+    { fields: { target: 'feature/Big/part-1', blocked: [entry] }, blocked: [entry] },
+    { fields: { target: 'origin/next', blocked: entry }, blocked: [entry] },
+  ]
+
+  for (const { fields, blocked } of cases) {
+    const result = readManifest(JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/a', ...fields }))
+
+    const written = JSON.stringify(fields)
+    expect(result.ok, written).toBe(true)
+    expect(result.ok && result.manifest.target, written).toBe(fields.target)
+    expect(result.ok && result.manifest.blocked, written).toEqual(blocked)
+  }
+})

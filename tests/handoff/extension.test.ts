@@ -65,6 +65,55 @@ async function writeArchived(root: string, task: string): Promise<void> {
   await writeFile(join(dir, 'state'), 'merged')
 }
 
+/** One call `enqueue_task` refuses for its target or for a blocker. */
+type RefusedCall = {
+  readonly cause: string
+  /** What the queue root holds beside the ready TASK, by path. */
+  readonly files: Readonly<Record<string, string>>
+  readonly input: Partial<EnqueueTaskInput>
+}
+
+const BLOCKER_MANIFEST_PATH = '.proofspec/dispatch/schema-rewrite/MANIFEST'
+const BEHIND_BLOCKER = [{ task: 'schema-rewrite', reason: 'waits behind its landing' }] as const
+
+// `building`, so the blocker is in flight without being a second TASK ready to dispatch.
+const BLOCKER_STATE = { '.proofspec/dispatch/schema-rewrite/state': 'building' } as const
+
+const REFUSED_FOR_TARGET_OR_BLOCKER: readonly RefusedCall[] = [
+  {
+    cause: 'a target that is not a local branch',
+    files: {},
+    input: { target: 'no-such-branch' },
+  },
+  {
+    cause: "a target that is the TASK's own branch",
+    files: {},
+    input: { target: VALID_INPUT.branch },
+  },
+  {
+    cause: 'a blocker with a different TARGET_BRANCH',
+    files: {
+      ...BLOCKER_STATE,
+      [BLOCKER_MANIFEST_PATH]: JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/schema-rewrite', target: 'release' }),
+    },
+    input: { blocked: BEHIND_BLOCKER },
+  },
+  {
+    cause: 'a blocker whose MANIFEST cannot be read',
+    files: { ...BLOCKER_STATE, [BLOCKER_MANIFEST_PATH]: '{ not json' },
+    input: { blocked: BEHIND_BLOCKER },
+  },
+  {
+    cause: 'a settings file the comparison needs and cannot read',
+    files: {
+      ...BLOCKER_STATE,
+      [BLOCKER_MANIFEST_PATH]: JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/schema-rewrite' }),
+      '.proofspec/config.json': '{ not json',
+    },
+    input: { target: 'release', blocked: BEHIND_BLOCKER },
+  },
+]
+
 // Requirement: A TASK name that is not a plain kebab-case slug is refused before the filesystem is touched
 // Scenario: A TASK name containing a slash is refused before anything is written
 // GIVEN a TASK name containing a slash
@@ -115,7 +164,8 @@ it('refuses a TASK name containing a space before anything is written', async ()
 it('refuses a TASK name containing an uppercase letter before anything is written', async () => {
   const repo = await makeRepo({})
 
-  const result = await runEnqueueTask(repo.root, { ...VALID_INPUT, task: 'A-real-task' })
+  // Past the first position, so the start-with-a-lowercase-letter rule cannot be what refuses it.
+  const result = await runEnqueueTask(repo.root, { ...VALID_INPUT, task: 'a-Real-task' })
 
   expect(result.ok).toBe(false)
   expect(await queueDirExists(repo.root)).toBe(false)
@@ -239,6 +289,35 @@ it('never runs a scheduling pass when the enqueue is refused for an empty blocke
   expect(await stateOf(repo.root, 'other')).toBe('queued')
 })
 
+// Requirement: A successful enqueue immediately triggers a scheduling pass
+// Scenario: An enqueue refused for its target or for a blocker never triggers a scheduling pass
+// GIVEN a queue holding a TASK ready to dispatch, and calls for a new TASK that are refused, in turn,
+//       for a target that is not a local branch, a target that is the TASK's own branch, a blocker
+//       with a different TARGET_BRANCH, a blocker whose MANIFEST cannot be read, and a settings file
+//       the comparison needs and cannot read
+// WHEN enqueue_task is called with each
+// THEN each answer is a refusal that carries no outcome of a pass, no session is started, and the
+//      ready TASK is still queued
+it.each(REFUSED_FOR_TARGET_OR_BLOCKER)('never runs a scheduling pass when the enqueue is refused for $cause', async refused => {
+  const repo = await makeGitRepo({ 'specs/b.md': '# b\n' })
+  await repo.git(['branch', 'work/a-real-task'])
+  await repo.git(['branch', 'work/schema-rewrite'])
+  await repo.git(['branch', 'release'])
+  await enterTask(repo, 'other', { edit: 'specs/b.md' })
+  for (const [path, content] of Object.entries(refused.files)) await repo.write(path, content)
+  const started: string[] = []
+  // Wired to dispatch, so a pass that wrongly ran would start the ready TASK and show it here.
+  const actions: ScheduleActions = { startSession: async task => { started.push(task) }, countSessions: async () => 0 }
+
+  const result = await runEnqueueTask(repo.root, { ...VALID_INPUT, ...refused.input }, actions)
+
+  expect(result).toEqual({ ok: false, reason: expect.any(String) })
+  // A pass that could not run starts nothing either, so its outcome must be absent too.
+  expect(result).not.toHaveProperty('scheduled')
+  expect(started).toEqual([])
+  expect(await stateOf(repo.root, 'other')).toBe('queued')
+})
+
 // Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
 // Scenario: A call with no blocked maps to a MANIFEST carrying no blocked field at all
 // GIVEN the call with blocked omitted
@@ -326,6 +405,69 @@ it('declares blocked as an optional list of entries, each a task and a reason', 
       required: expect.arrayContaining(['task', 'reason']),
     },
   })
+})
+
+// Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
+// Scenario: A call with no target maps to a MANIFEST carrying no target field at all
+// GIVEN a call with target left out, once with no blocked and once with a blocked list
+// WHEN the call is mapped onto a MANIFEST
+// THEN neither MANIFEST holds a target field
+it('maps a call with no target onto a MANIFEST carrying no target field at all', () => {
+  const unblocked = manifestFrom(VALID_INPUT)
+  const blocked = manifestFrom({ ...VALID_INPUT, blocked: TWO_BLOCKERS })
+
+  // The key itself must be absent: `toEqual` alone would let `target: undefined` pass.
+  expect('target' in unblocked).toBe(false)
+  expect('target' in blocked).toBe(false)
+})
+
+// Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
+// Scenario: A call with a target maps to a MANIFEST whose target is exactly that name
+// GIVEN a call whose target names a branch, once with no blocked and once with a blocked list
+// WHEN the call is mapped onto a MANIFEST
+// THEN each MANIFEST's target is exactly that name, and its intentRef, branch, and blocked are
+//      those of the call
+it('maps a call with a target onto a MANIFEST whose target is exactly that name', () => {
+  const unblocked = manifestFrom({ ...VALID_INPUT, target: 'release/2.x' })
+  const blocked = manifestFrom({ ...VALID_INPUT, target: 'release/2.x', blocked: TWO_BLOCKERS })
+
+  expect(unblocked).toEqual({ intentRef: 'docs/x.md', branch: 'work/a-real-task', target: 'release/2.x' })
+  expect(blocked).toEqual({
+    intentRef: 'docs/x.md',
+    branch: 'work/a-real-task',
+    target: 'release/2.x',
+    blocked: [
+      { task: 'other-task', reason: 'rewrites the same spec' },
+      { task: 'earlier-task', reason: 'waits behind its landing' },
+    ],
+  })
+})
+
+// Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
+// Scenario: A target naming the BASE_BRANCH is written like any other
+// GIVEN a TASK name the queue does not hold, and a call for it whose target names the BASE_BRANCH
+// WHEN enqueue_task is called
+// THEN the MANIFEST in its queue entry holds that name as its target
+it('writes a target naming the BASE_BRANCH like any other', async () => {
+  const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
+  await repo.git(['branch', 'work/a-real-task'])
+
+  const result = await runEnqueueTask(repo.root, { ...VALID_INPUT, target: 'main' }, {})
+
+  expect(result.ok).toBe(true)
+  expect(await manifestOf(repo.root, 'a-real-task')).toHaveProperty('target', 'main')
+})
+
+// Requirement: enqueue_task maps its input onto the exact Manifest shape readManifest parses
+// Scenario: The enqueue_task tool declares target as an optional name
+// GIVEN the enqueue_task tool as it is offered to a caller
+// WHEN its declared input is read
+// THEN target is optional, and is declared as a string
+it('declares target as an optional name', () => {
+  const parameters = offeredParameters('enqueue_task')
+
+  expect(parameters.properties.target).toMatchObject({ type: 'string' })
+  expect(parameters.required).not.toContain('target')
 })
 
 // Requirement: enqueue_task answers enqueue()'s own result faithfully, without throwing

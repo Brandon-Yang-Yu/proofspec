@@ -203,7 +203,7 @@ separate calls; the window it left was found the hard way.)
 
 **The MANIFEST carries a branch, not a footprint.** The original sketch asked a TASK to
 declare its own footprint — which files, which terms, which capabilities it depends on.
-What shipped carries `intentRef`, `branch`, `blocked`, and everything else is read from git on
+What shipped carries `intentRef`, `branch`, `blocked`, `target`, and everything else is read from git on
 every run, because a description of an edit can disagree with the edit, and the branch is
 the record. It is the same rule the rest of the tool applies to tests.
 
@@ -234,7 +234,7 @@ shared-resource hazards here is to stop sharing, not to detect.
 **Teardown is not the executor's move, and the settle believes nobody's word.** The
 executor's session lives inside the very worktree being removed, so it never tears down
 its own house. The settle re-verifies both conditions itself — the state word reads
-`mergeable`, and the branch is an ancestor of `main`, asked of git — whichever of its two
+`mergeable`, and the branch is an ancestor of the TASK's target branch, asked of git — whichever of its two
 callers fires; a session that just did the merging is the least impartial judge of whether
 the merge landed.
 

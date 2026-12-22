@@ -130,9 +130,11 @@ TASK it settles the same way `report_task_state` does — from `PROOFSPEC_QUEUE_
 unset. It
 SHALL never take its caller's word for the settle conditions: on every call it SHALL read
 the TASK's current state word from the queue, and check its MANIFEST's `branch` is an
-ancestor of the BASE_BRANCH, fresh from git. Either condition failing, it SHALL refuse as a value —
+ancestor of its own TARGET_BRANCH, fresh from git. Landing in a branch that is not its
+TARGET_BRANCH SHALL NOT meet that condition, even when that branch is the BASE_BRANCH. Either condition failing, it SHALL refuse as a value —
 `{ok: false, reason}` naming which condition failed — touching nothing: the state word, the
-worktree, and the session stand exactly as they were. Both holding, it SHALL perform the
+worktree, and the session stand exactly as they were. When the TARGET_BRANCH does not
+exist, it SHALL refuse the same way, naming that branch. Both holding, it SHALL perform the
 settle in order: rewrite the state file to `merged`, remove the TASK's worktree at its
 conventional path, kill its same-named tmux session on the dedicated server — the same
 settle a scheduling pass runs as its backstop (`specs/schedule.md`). The one scheduling
@@ -172,9 +174,14 @@ as the pass has started, before the pass has done anything. A pass that starts a
 fails must leave its reason where someone can read it without attaching to anything.
 
 <!-- scenarios: generated -->
-- "A settle for a TASK whose branch has not landed in the BASE_BRANCH is refused, naming the branch, and the state, the worktree, and the session stand exactly as they were" → tests/progress/settle.test.ts
+- "A settle for a TASK that landed in the BASE_BRANCH but not in the branch its `target` names is refused" → tests/progress/settle.test.ts
+- "A settle for a TASK that names no `target` and landed only in another branch is refused" → tests/progress/settle.test.ts
+- "A settle for a TASK that names no `target` is refused when the BASE_BRANCH does not exist, naming that branch" → tests/progress/settle.test.ts
+- "A settle for a TASK whose TARGET_BRANCH does not exist is refused, naming that branch" → tests/progress/settle.test.ts
+- "A settle for a TASK whose branch has not landed in its TARGET_BRANCH is refused, naming the branch, and the state, the worktree, and the session stand exactly as they were" → tests/progress/settle.test.ts
 - "A settle for a TASK whose state word is not mergeable is refused, naming the word, and the state, the worktree, and the session stand exactly as they were" → tests/progress/settle.test.ts
-- "A settle for a mergeable TASK whose branch has landed in the BASE_BRANCH rewrites the state to merged and removes the TASK's worktree" → tests/progress/settle.test.ts
+- "A settle for a mergeable TASK that landed only in the branch its `target` names is performed" → tests/progress/settle.test.ts
+- "A settle for a mergeable TASK whose branch has landed in its TARGET_BRANCH rewrites the state to merged and removes the TASK's worktree" → tests/progress/settle.test.ts
 - "A settle never prunes the TASK's queue entry" → tests/progress/settle.test.ts
 - "A settle starts the scheduling pass with its working folder at the queue root" → tests/progress/settle.test.ts
 - "A settle whose own current folder is removed right after the pass starts still starts the pass with its working folder set to the queue root, and the pass survives that removal" → tests/progress/settle.test.ts

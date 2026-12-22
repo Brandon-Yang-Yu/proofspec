@@ -118,6 +118,43 @@ async function makeSettlableTask(options: {
   return repo
 }
 
+/** A refusal reason that names the landing as the failed condition. It matches the STANDARD's
+ *  own word and nothing around it, so no fixture that uses it may be called by that word. */
+const NAMES_THE_LANDING = /\bland(ed|ing)?\b/i
+
+/** Records a `target` in the MANIFEST of a TASK already in the queue. */
+async function nameTarget(repo: GitRepo, options: { readonly task: string; readonly target: string }): Promise<void> {
+  const path = `.proofspec/dispatch/${options.task}/MANIFEST`
+  const manifest: Readonly<Record<string, unknown>> = JSON.parse(await repo.read(path))
+  await repo.write(path, JSON.stringify({ ...manifest, target: options.target }))
+}
+
+/** Merges the TASK's branch into the named branch and no other, leaving `main` checked out. */
+async function landIn(repo: GitRepo, options: { readonly task: string; readonly branch: string }): Promise<void> {
+  await repo.git(['checkout', options.branch])
+  await repo.git(['merge', `work/${options.task}`])
+  await repo.git(['checkout', 'main'])
+}
+
+/** Waits past the reaper's two-second delay. A teardown kills the session only then, so a
+ *  session seen standing any sooner after a refusal proves nothing. */
+async function outlastTheReaper(): Promise<void> {
+  await new Promise(resolve => setTimeout(resolve, 3000))
+}
+
+/** Holds a TASK to standing whole: mergeable, its worktree in place and its session live. */
+async function expectStillMergeable(repo: GitRepo, task: string): Promise<void> {
+  expect(await stateOf(repo.root, task)).toBe('mergeable')
+  expect(await worktreeStands(repo.root, task)).toBe(true)
+  expect(await hasSession(task)).toBe(true)
+}
+
+/** Holds a refused settle to having touched nothing, then or once the reaper would have run. */
+async function expectRefusalLeftStanding(repo: GitRepo, task: string): Promise<void> {
+  await outlastTheReaper()
+  await expectStillMergeable(repo, task)
+}
+
 /** The ISO 8601 spelling of a moment — the house form (`writeHeartbeat` writes one), and so
  *  the form a settle-pass log header's "naming the time" is read in. */
 const ISO_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/
@@ -247,7 +284,7 @@ it('refuses to settle when PROOFSPEC_TASK is not set, writing nothing', async ()
 
 // Requirement: settle_task settles a TASK only after re-verifying its landing from git
 // Scenario: A settle for a TASK whose state word is not mergeable is refused, naming the word, and the state, the worktree, and the session stand exactly as they were
-// GIVEN a TASK whose branch has landed in the BASE_BRANCH but whose state word reads building, with a worktree standing and a session live
+// GIVEN a TASK whose branch has landed in its TARGET_BRANCH but whose state word reads building, with a worktree standing and a session live
 // WHEN the settle runs
 // THEN it refuses naming the word building, and the state still reads building, the worktree still stands, and the session is still live
 it('refuses a TASK whose state word is not mergeable, leaving everything standing', async () => {
@@ -258,30 +295,33 @@ it('refuses a TASK whose state word is not mergeable, leaving everything standin
   expect(result).toEqual({ ok: false, reason: expect.stringContaining('building') })
   expect(await stateOf(repo.root, 'not-yet-mergeable')).toBe('building')
   expect(await worktreeStands(repo.root, 'not-yet-mergeable')).toBe(true)
+  await outlastTheReaper()
   await expect(hasSession('not-yet-mergeable')).resolves.toBe(true)
 })
 
 // Requirement: settle_task settles a TASK only after re-verifying its landing from git
-// Scenario: A settle for a TASK whose branch has not landed in the BASE_BRANCH is refused, naming the branch, and the state, the worktree, and the session stand exactly as they were
-// GIVEN a TASK whose state word reads mergeable but whose branch has not landed in the BASE_BRANCH, with a worktree standing and a session live
+// Scenario: A settle for a TASK whose branch has not landed in its TARGET_BRANCH is refused, naming the branch, and the state, the worktree, and the session stand exactly as they were
+// GIVEN a TASK whose state word reads mergeable but whose branch has not landed in its TARGET_BRANCH, with a worktree standing and a session live
 // WHEN the settle runs
 // THEN it refuses as a value naming which condition failed, and the state word, the worktree, and the session stand exactly as they were
-it('refuses a TASK whose branch has not landed in the BASE_BRANCH, leaving everything standing', async () => {
-  const repo = await makeSettlableTask({ task: 'never-landed', landed: false, word: 'mergeable' })
+it('refuses a TASK whose branch has not landed in its TARGET_BRANCH, leaving everything standing', async () => {
+  const repo = await makeSettlableTask({ task: 'still-ahead', landed: false, word: 'mergeable' })
 
-  const result = await runSettleTask({ queueRoot: repo.root, task: 'never-landed' })
+  const result = await runSettleTask({ queueRoot: repo.root, task: 'still-ahead' })
 
   if (result.ok) throw new Error('expected a refusal, got a settle')
-  expect(result.reason).toContain('work/never-landed')
+  expect(result.reason).toContain('work/still-ahead')
   expect(result.reason).toContain('main')
-  expect(await stateOf(repo.root, 'never-landed')).toBe('mergeable')
-  expect(await worktreeStands(repo.root, 'never-landed')).toBe(true)
-  await expect(hasSession('never-landed')).resolves.toBe(true)
+  expect(result.reason).toMatch(NAMES_THE_LANDING)
+  expect(await stateOf(repo.root, 'still-ahead')).toBe('mergeable')
+  expect(await worktreeStands(repo.root, 'still-ahead')).toBe(true)
+  await outlastTheReaper()
+  await expect(hasSession('still-ahead')).resolves.toBe(true)
 })
 
 // Requirement: settle_task settles a TASK only after re-verifying its landing from git
-// Scenario: A settle for a mergeable TASK whose branch has landed in the BASE_BRANCH rewrites the state to merged and removes the TASK's worktree
-// GIVEN a TASK whose state word reads mergeable and whose branch has landed in the BASE_BRANCH, with a worktree standing at its conventional path
+// Scenario: A settle for a mergeable TASK whose branch has landed in its TARGET_BRANCH rewrites the state to merged and removes the TASK's worktree
+// GIVEN a TASK whose state word reads mergeable and whose branch has landed in its TARGET_BRANCH, with a worktree standing at its conventional path
 // WHEN the settle runs
 // THEN the state word is rewritten to merged and the worktree is removed
 it('settles a mergeable TASK whose branch has landed, rewriting the state and removing the worktree', async () => {
@@ -292,6 +332,116 @@ it('settles a mergeable TASK whose branch has landed, rewriting the state and re
   expect(result).toEqual({ ok: true, task: 'settled' })
   expect(await stateOf(repo.root, 'settled')).toBe('merged')
   expect(await worktreeStands(repo.root, 'settled')).toBe(false)
+})
+
+// Requirement: settle_task settles a TASK only after re-verifying its landing from git
+// Scenario: A settle for a mergeable TASK that landed only in the branch its `target` names is performed
+// GIVEN a mergeable TASK whose `target` names a branch other than the BASE_BRANCH, whose branch has
+//      landed there and not in the BASE_BRANCH, with a worktree standing and a session live
+// WHEN the settle runs
+// THEN the state word is rewritten to merged, the worktree is removed, and the session is gone
+//      within a few seconds
+it('settles a TASK that landed only in the branch its target names', async () => {
+  const task = 'target-only'
+  const repo = await makeSettlableTask({ task, landed: false, word: 'mergeable' })
+  await repo.git(['branch', 'integration', 'main'])
+  await nameTarget(repo, { task, target: 'integration' })
+  await landIn(repo, { task, branch: 'integration' })
+  // Checked first, so that the session being gone afterwards can only be the settle's doing.
+  await expectStillMergeable(repo, task)
+
+  const result = await runSettleTask({ queueRoot: repo.root, task }, fireNothing)
+
+  expect(result).toEqual({ ok: true, task })
+  expect(await stateOf(repo.root, task)).toBe('merged')
+  expect(await worktreeStands(repo.root, task)).toBe(false)
+  expect(await sessionGoneWithin(task, 5000)).toBe(true)
+})
+
+// Requirement: settle_task settles a TASK only after re-verifying its landing from git
+// Scenario: A settle for a TASK that landed in the BASE_BRANCH but not in the branch its `target` names is refused
+// GIVEN a mergeable TASK whose `target` names a branch other than the BASE_BRANCH, whose branch has
+//      landed in the BASE_BRANCH alone, with a worktree standing and a session live
+// WHEN the settle runs
+// THEN it refuses as a value naming the landing as the condition that failed, and the state word, the
+//      worktree, and the session stand exactly as they were
+it('refuses a TASK that landed in the BASE_BRANCH but not in the branch its target names', async () => {
+  const task = 'base-only'
+  const repo = await makeSettlableTask({ task, landed: false, word: 'mergeable' })
+  await repo.git(['branch', 'integration', 'main'])
+  await nameTarget(repo, { task, target: 'integration' })
+  await landIn(repo, { task, branch: 'main' })
+
+  const result = await runSettleTask({ queueRoot: repo.root, task }, fireNothing)
+
+  expect(result).toEqual({ ok: false, reason: expect.stringMatching(NAMES_THE_LANDING) })
+  await expectRefusalLeftStanding(repo, task)
+})
+
+// Requirement: settle_task settles a TASK only after re-verifying its landing from git
+// Scenario: A settle for a TASK that names no `target` and landed only in another branch is refused
+// GIVEN a mergeable TASK that names no `target`, whose branch has landed in a branch another TASK's
+//      `target` names and not in the BASE_BRANCH, with a worktree standing and a session live
+// WHEN the settle runs
+// THEN it refuses as a value naming the landing as the condition that failed, and the state word, the
+//      worktree, and the session stand exactly as they were
+it('refuses a TASK that names no target and landed only in another branch', async () => {
+  const task = 'elsewhere-only'
+  const repo = await makeSettlableTask({ task, landed: false, word: 'mergeable' })
+  await repo.git(['branch', 'integration', 'main'])
+  await enterTask(repo, 'neighbour', { edit: 'a.txt' })
+  await nameTarget(repo, { task: 'neighbour', target: 'integration' })
+  await landIn(repo, { task, branch: 'integration' })
+
+  const result = await runSettleTask({ queueRoot: repo.root, task }, fireNothing)
+
+  expect(result).toEqual({ ok: false, reason: expect.stringMatching(NAMES_THE_LANDING) })
+  await expectRefusalLeftStanding(repo, task)
+})
+
+// Requirement: settle_task settles a TASK only after re-verifying its landing from git
+// Scenario: A settle for a TASK whose TARGET_BRANCH does not exist is refused, naming that branch
+// GIVEN a mergeable TASK whose branch has landed in the BASE_BRANCH and whose `target` names a
+//      branch that has been deleted, once with no tag of that name and once with one, with a
+//      worktree standing and a session live
+// WHEN the settle runs
+// THEN it refuses as a value naming the missing branch, and the state word, the worktree, and the
+//      session stand exactly as they were
+it('refuses a TASK whose TARGET_BRANCH does not exist, naming that branch', async () => {
+  // The tag sits on the TASK's own work, so a settle that took the tag for the branch would find
+  // the work landed and settle, just as one that fell back to the BASE_BRANCH would.
+  for (const { task, tagged } of [{ task: 'gone-untagged', tagged: false }, { task: 'gone-tagged', tagged: true }]) {
+    const repo = await makeSettlableTask({ task, landed: true, word: 'mergeable' })
+    await repo.git(['branch', 'integration', 'main'])
+    await nameTarget(repo, { task, target: 'integration' })
+    await repo.git(['branch', '-D', 'integration'])
+    // Signing is off so the fixture does not depend on the machine's own git settings.
+    if (tagged) await repo.git(['-c', 'tag.gpgsign=false', 'tag', 'integration', `work/${task}`])
+
+    const result = await runSettleTask({ queueRoot: repo.root, task }, fireNothing)
+
+    expect.soft(result, task).toEqual({ ok: false, reason: expect.stringContaining('integration') })
+    await expectRefusalLeftStanding(repo, task)
+  }
+}, 30000)
+
+// Requirement: settle_task settles a TASK only after re-verifying its landing from git
+// Scenario: A settle for a TASK that names no `target` is refused when the BASE_BRANCH does not exist, naming that branch
+// GIVEN a settings file whose baseBranch names a branch the repository does not have, and a mergeable
+//      TASK that names no `target`, whose branch has landed in the branch named main, with a worktree
+//      standing and a session live
+// WHEN the settle runs
+// THEN it refuses as a value naming the missing branch, and the state word, the worktree, and the
+//      session stand exactly as they were
+it('refuses a TASK that names no target when the BASE_BRANCH does not exist, naming that branch', async () => {
+  const task = 'no-base'
+  const repo = await makeSettlableTask({ task, landed: true, word: 'mergeable' })
+  await repo.write('.proofspec/config.json', JSON.stringify({ baseBranch: 'trunk' }))
+
+  const result = await runSettleTask({ queueRoot: repo.root, task }, fireNothing)
+
+  expect(result).toEqual({ ok: false, reason: expect.stringContaining('trunk') })
+  await expectRefusalLeftStanding(repo, task)
 })
 
 // Requirement: settle_task settles a TASK only after re-verifying its landing from git
@@ -392,12 +542,12 @@ it('fires exactly one scheduling pass against the queue root', async () => {
 
 // Requirement: settle_task settles a TASK only after re-verifying its landing from git
 // Scenario: No refusal ever fires a scheduling pass
-// GIVEN a settle that will refuse — the state word not mergeable, the branch not landed
-//      in the BASE_BRANCH, or a settle environment variable unset
+// GIVEN a settle that will refuse: the state word not mergeable, the branch not landed in its
+//      TARGET_BRANCH, the TARGET_BRANCH not existing, or a settle environment variable unset
 // WHEN the settle runs and refuses
 // THEN no scheduling pass is fired at all, and the state word, the worktree, and the
 //      session stand exactly as they were
-// The scenario's GIVEN names three refusal causes, so one proof walks all three; each
+// The scenario's GIVEN names four refusal causes, so one proof walks all four; each
 // cause keeps its own fixture with its own unique name, because the reaper kills by name.
 it('never fires a scheduling pass on a refusal', async () => {
   const fired: SchedulingPassPlan[] = []
@@ -406,24 +556,30 @@ it('never fires a scheduling pass on a refusal', async () => {
   }
   const notMergeable = await makeSettlableTask({ task: 'refused-word', landed: true, word: 'building' })
   const unlanded = await makeSettlableTask({ task: 'refused-branch', landed: false, word: 'mergeable' })
+  const noTarget = await makeSettlableTask({ task: 'refused-target', landed: true, word: 'mergeable' })
+  await nameTarget(noTarget, { task: 'refused-target', target: 'integration' })
   const noEnv = await makeSettlableTask({ task: 'refused-env', landed: true, word: 'mergeable' })
 
   const byWord = await runSettleTask({ queueRoot: notMergeable.root, task: 'refused-word' }, fire)
   const byBranch = await runSettleTask({ queueRoot: unlanded.root, task: 'refused-branch' }, fire)
+  const byTarget = await runSettleTask({ queueRoot: noTarget.root, task: 'refused-target' }, fire)
   delete process.env.PROOFSPEC_QUEUE_ROOT
   delete process.env.PROOFSPEC_TASK
   const byEnv = await executeSettleTask('call-3', {}, undefined, undefined, { cwd: noEnv.root } as unknown as ExtensionContext, { fireSchedulingPass: fire })
 
   expect(byWord.ok).toBe(false)
   expect(byBranch.ok).toBe(false)
+  expect(byTarget.ok).toBe(false)
   expect(byEnv.details).toEqual({ ok: false, reason: expect.stringContaining('PROOFSPEC_QUEUE_ROOT') })
   expect(fired).toEqual([])
+  await outlastTheReaper()
   expect(await stateOf(notMergeable.root, 'refused-word')).toBe('building')
   expect(await worktreeStands(notMergeable.root, 'refused-word')).toBe(true)
   await expect(hasSession('refused-word')).resolves.toBe(true)
   expect(await stateOf(unlanded.root, 'refused-branch')).toBe('mergeable')
   expect(await worktreeStands(unlanded.root, 'refused-branch')).toBe(true)
   await expect(hasSession('refused-branch')).resolves.toBe(true)
+  await expectStillMergeable(noTarget, 'refused-target')
   expect(await stateOf(noEnv.root, 'refused-env')).toBe('mergeable')
   expect(await worktreeStands(noEnv.root, 'refused-env')).toBe(true)
   await expect(hasSession('refused-env')).resolves.toBe(true)
@@ -431,11 +587,11 @@ it('never fires a scheduling pass on a refusal', async () => {
   // deferred the fire past its refusal answer — a timer rather than an inline call — must
   // fail here too, not only at the earlier empty check.
   expect(fired).toEqual([])
-})
+}, 30000)
 
 // Requirement: settle_task settles a TASK only after re-verifying its landing from git
 // Scenario: The pass a settle fires is a real scheduling pass of the settle's own proofspec build, run against the queue root and from the queue root, started detached in a process group of its own
-// GIVEN a queue holding a mergeable TASK whose branch has landed in the BASE_BRANCH and a
+// GIVEN a queue holding a mergeable TASK whose branch has landed in its TARGET_BRANCH and a
 //      released TASK ready to start, in a repo shaped like a consumer's — no `proofspec`
 //      script in its `package.json`, proofspec reached the way a consumer reaches it
 // WHEN the settle runs and succeeds, firing its one scheduling pass

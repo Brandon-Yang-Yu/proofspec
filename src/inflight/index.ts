@@ -1,4 +1,4 @@
-export { basesFor } from './bases.ts'
+export { basesFor, localBranchRef } from './bases.ts'
 export type { TaskBasis, TaskRecord } from './bases.ts'
 export { changedRequirements, computeCensus } from './census.ts'
 export type { CapabilityRead, CapabilityRewrite, Census, RequirementChange, TaskCapabilityReads, TaskRewrite } from './census.ts'

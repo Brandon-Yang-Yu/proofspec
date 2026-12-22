@@ -12,10 +12,14 @@ own history begins, and what it shares with its neighbours.
 
 ### Requirement: A MANIFEST that cannot stand is refused, naming why
 
-Reading a MANIFEST SHALL refuse it, naming why, in four cases: its JSON does not parse;
-a required field is missing; its `blocked` is present but is an empty list; or any entry
-of its `blocked` is missing its `task` or its `reason`. A `blocked` written in the older
+Reading a MANIFEST SHALL refuse it, naming why, in five cases: its JSON does not parse;
+a required field is missing; its `blocked` is present but is an empty list; any entry
+of its `blocked` is missing its `task` or its `reason`; or its `target` is present but is
+not a non-empty string. A `blocked` written in the older
 single form, `{task, reason}`, SHALL NOT be refused. It reads as a list of one entry.
+A MANIFEST with no `target` SHALL NOT be refused. It reads as naming no target. A `target`
+that is refused SHALL never read as naming no target, because the TASK would then be
+measured against a branch nobody chose for it.
 
 A hand-off nobody can trust is worse than none. A MANIFEST silently dropped would leave a
 TASK invisible to the graph; one silently accepted half-shaped would leave it present under
@@ -26,11 +30,14 @@ to explain.
 <!-- scenarios: generated -->
 - "A MANIFEST missing a required field is refused, naming the field" → tests/inflight/manifest.test.ts
 - "A MANIFEST whose JSON does not parse is refused, naming why" → tests/inflight/manifest.test.ts
+- "A MANIFEST with no `target` is not refused, and reads as naming no target" → tests/inflight/manifest.test.ts
 - "A `blocked` entry missing its `reason` is refused, naming why, wherever it stands in the list" → tests/inflight/manifest.test.ts
 - "A `blocked` entry missing its `task` is refused, naming why, wherever it stands in the list" → tests/inflight/manifest.test.ts
 - "A `blocked` in the older single form is not refused, and reads as a list of one entry" → tests/inflight/manifest.test.ts
 - "A `blocked` listing several whole entries is not refused, and reads every entry in order" → tests/inflight/manifest.test.ts
 - "A `blocked` that is an empty list is refused, naming why" → tests/inflight/manifest.test.ts
+- "A `target` naming a branch is read exactly as written" → tests/inflight/manifest.test.ts
+- "A `target` that is present but is not a non-empty string is refused, naming `target`" → tests/inflight/manifest.test.ts
 <!-- /scenarios -->
 
 ### Requirement: A TASK's state is read literally
@@ -49,48 +56,55 @@ moment's confusion, a TASK wrongly dropped costs the graph its whole purpose.
 - "The literal word `merged` is read as merged" → tests/inflight/state.test.ts
 <!-- /scenarios -->
 
-### Requirement: The graph reads each in-flight TASK from the BASE_BRANCH
+### Requirement: The graph reads each in-flight TASK from its TARGET_BRANCH
 
 Computing the graph SHALL read each in-flight TASK's edges relative to the merge-base of
-its own branch with the BASE_BRANCH, always. A TASK whose own state has reached merged
+its own branch with its own TARGET_BRANCH, always. A TASK whose own state has reached merged
 SHALL NOT be read into the graph at all. A TASK whose `blocked` names one or more TASKs
 the queue does not hold SHALL still be read from that merge-base. It SHALL carry one
-named problem for each name the queue does not hold.
+named problem for each name the queue does not hold. A TASK whose TARGET_BRANCH does not
+exist SHALL carry a named problem that names the branch, for that TASK alone. Such a TASK
+SHALL NOT be read from the BASE_BRANCH instead.
 
-A blocked TASK's branch is cut from the BASE_BRANCH like any other — the hold decides
+A blocked TASK's branch is cut from its TARGET_BRANCH like any other — the hold decides
 when the TASK may start, not where its branch begins — so the merge-base with the
-BASE_BRANCH is where every TASK's own history begins alike. A TASK already merged has
+TARGET_BRANCH is where every TASK's own history begins alike. A TASK already merged has
 nothing left to place on a graph of what is still in flight; it is not a TASK with an
 empty answer, it is not asked. A `blocked` naming a TASK the queue does not hold is a
 dangling name, and a graph that quietly read it as an unblocked TASK would hide the one
 fact a reader needs pointed out.
 
 <!-- scenarios: generated -->
-- "A TASK carrying no `blocked` is read from its merge-base with the BASE_BRANCH" → tests/inflight/bases.test.ts
-- "A TASK whose `blocked` names TASKs the queue does not hold carries one named" → tests/inflight/bases.test.ts
-- "A TASK whose `blocked` names a TASK that has merged is read from the BASE_BRANCH" → tests/inflight/bases.test.ts
-- "A TASK whose `blocked` names a merged TASK measures against the BASE_BRANCH even" → tests/inflight/end-to-end.test.ts
+- "A TASK carrying no `blocked` is read from its merge-base with its TARGET_BRANCH" → tests/inflight/bases.test.ts
+- "A TASK that names no `target` carries a named problem when the BASE_BRANCH does not exist" → tests/inflight/bases.test.ts
+- "A TASK whose TARGET_BRANCH does not exist carries a named problem, for that TASK alone" → tests/inflight/bases.test.ts
+- "A TASK whose `blocked` names TASKs the queue does not hold carries one named problem for each" → tests/inflight/bases.test.ts
+- "A TASK whose `blocked` names a TASK that has merged is read from its TARGET_BRANCH" → tests/inflight/bases.test.ts
+- "A TASK whose `blocked` names a merged TASK is measured against its TARGET_BRANCH even though its own branch was built on the merged TASK's" → tests/inflight/end-to-end.test.ts
+- "A TASK whose `target` names both a branch and a tag is read from the branch" → tests/inflight/bases.test.ts
 - "A TASK whose own state has reached merged is not read into the graph at all" → tests/inflight/bases.test.ts
+- "Two TASKs with different TARGET_BRANCHes are each read from their own" → tests/inflight/bases.test.ts
 <!-- /scenarios -->
 
-### Requirement: The census names every requirement and TERM a TASK's branch rewrote, relative to the BASE_BRANCH
+### Requirement: The census names every requirement and TERM a TASK's branch rewrote, relative to its TARGET_BRANCH
 
 Computing the census SHALL name, for each in-flight TASK and relative to the same
-merge-base with the BASE_BRANCH its edges are measured from, every requirement and every
+merge-base with its TARGET_BRANCH its edges are measured from, every requirement and every
 TERM its branch rewrote: reworded when both ends define it but not the same way, carrying
 the prose before and after; new when only its branch defines it, carrying only the prose
 after; gone when only the merge-base defines it, carrying only the prose before. A requirement or TERM whose prose reads the same at both ends
-SHALL be absent from the census entirely. A TASK whose MANIFEST or branch cannot be read
+SHALL be absent from the census entirely. A TASK whose MANIFEST or branch cannot be read,
+or whose TARGET_BRANCH does not exist,
 SHALL instead carry a named problem for that TASK alone, and every other TASK's census SHALL
-still be answered.
+still be answered. The census SHALL NOT measure such a TASK against the BASE_BRANCH instead.
 
 The graph's own writes edge already says a TASK touched a CAPABILITY_FILE or a TERM; the
 census answers the question a same-branch overlap actually turns on — what changed there —
 at the grain two rewrites collide at, one requirement's own heading and description, one
 TERM's own definition, never the whole file two unrelated rewrites might both sit in.
 Carrying the prose as it stands, not only the fact that a row moved, is what a TASK's own
-census of its working tree cannot give a reader by itself: that census only ever sees `main`
-as of when its worktree was cut, so a requirement another in-flight TASK is rewriting right
+census of its working tree cannot give a reader by itself: that census only ever sees its
+TARGET_BRANCH as of when its worktree was cut, so a requirement another in-flight TASK is rewriting right
 now, on a branch not yet merged, is invisible to it until this capability reads that branch
 directly.
 
@@ -104,17 +118,20 @@ task inside it that cannot be read, and the one "A TASK that cannot be read carr
 problem, and the rest of the graph still answers" already keeps for the graph itself.
 
 <!-- scenarios: generated -->
+- "A TASK that names no `target` carries a named problem in the census when the BASE_BRANCH does not exist" → tests/inflight/census.test.ts
+- "A TASK whose TARGET_BRANCH does not exist carries a named problem, and every other TASK's census still answers" → tests/inflight/census.test.ts
 - "A TASK whose own census could not be read is a named problem, and every other TASK still answers" → tests/inflight/census.test.ts
 - "A requirement neither end moved is absent from the census entirely" → tests/inflight/census.test.ts
 - "A requirement the branch added is answered as new, carrying only the after text" → tests/inflight/census.test.ts
 - "A requirement the branch removed is answered as gone, carrying only the before text" → tests/inflight/census.test.ts
 - "A rewritten TERM is answered beside that file's rewritten requirements" → tests/inflight/census.test.ts
 - "A rewritten requirement's description is answered as reworded, carrying both texts" → tests/inflight/census.test.ts
+- "Each TASK's census is measured from its merge-base with its own TARGET_BRANCH" → tests/inflight/census.test.ts
 <!-- /scenarios -->
 
 ### Requirement: The graph reports a writes edge for every CAPABILITY_FILE and TERM a TASK's branch changed
 
-Relative to the BASE_BRANCH, the graph SHALL report a writes edge from a TASK to every
+Relative to the TASK's own TARGET_BRANCH, the graph SHALL report a writes edge from a TASK to every
 CAPABILITY_FILE its branch edited and to every TERM whose definition changed.
 
 A TASK's own writes are the ground truth everything else in the graph is compared against:
@@ -124,11 +141,12 @@ built from, both start from what a TASK actually wrote.
 <!-- scenarios: generated -->
 - "A writes edge is reported for every CAPABILITY_FILE the branch edited" → tests/inflight/graph.test.ts
 - "A writes edge is reported for every TERM whose definition the branch changed" → tests/inflight/graph.test.ts
+- "No writes edge is reported for what the TASK's own TARGET_BRANCH already changed" → tests/inflight/graph.test.ts
 <!-- /scenarios -->
 
 ### Requirement: The graph reports a reopened edge to every other CAPABILITY_FILE a changed TERM reaches
 
-Relative to the BASE_BRANCH, the graph SHALL report a reopened edge from a TASK to every
+Relative to the TASK's own TARGET_BRANCH, the graph SHALL report a reopened edge from a TASK to every
 CAPABILITY_FILE its own branch did not edit that homes a requirement whose heading or
 description uses a TERM the TASK changed, directly or through another TERM's own
 definition. A CAPABILITY_FILE that is both edited and reopened SHALL carry only the writes
@@ -150,6 +168,7 @@ would put a promise in the spec no scenario could prove.
 
 <!-- scenarios: generated -->
 - "A CAPABILITY_FILE both edited and reopened carries only the writes edge" → tests/inflight/graph.test.ts
+- "A TERM the TASK's own TARGET_BRANCH already changed reopens nothing for the TASK" → tests/inflight/graph.test.ts
 - "A changed TERM in a real glossary file reopens a real CAPABILITY_FILE that uses it" → tests/inflight/end-to-end.test.ts
 - "A reopened edge reaches a CAPABILITY_FILE whose requirement words use a TERM that is" → tests/inflight/graph.test.ts
 - "A reopened edge reaches a CAPABILITY_FILE whose requirement words use a changed TERM" → tests/inflight/graph.test.ts
@@ -165,7 +184,7 @@ draw an edge: no TASK's ancestry is claimed, so none is checked. Each name the q
 not hold is its own named problem, not a broken claim.
 
 The `blocked` field is a human's word for why a TASK waits, not a git fact. The blocked
-TASK's branch is cut from the BASE_BRANCH, never from the blocker's, so there is no
+TASK's branch is cut from its TARGET_BRANCH, never from the blocker's, so there is no
 ancestry behind the name to check, and asking git for one would turn a plain manifest
 fact into a verdict nobody asked for.
 

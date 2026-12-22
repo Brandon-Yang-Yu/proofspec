@@ -1,4 +1,4 @@
-import { BUILDING } from './types.ts'
+import { BUILDING, QUEUED } from './types.ts'
 import type { LeaseDecision, LeaseRecord, ScheduleTask } from './types.ts'
 
 /** How long a LEASE stands before it is reclaimable, absent the TASK's state advancing to `building`. */
@@ -29,9 +29,8 @@ export function leaseDecision(input: {
   return elapsed < grace ? { kind: 'blocked' } : { kind: 'take' }
 }
 
-const QUEUED = 'queued'
-
-/** Which TASKs are ready to dispatch: queued, and not held on any TASK still live. */
+/** Which TASKs are ready by the queue's own facts: queued, and not held on any TASK still live.
+ *  Whether a named target branch exists is git's to answer, so the caller drops those itself. */
 export function readyToDispatch(tasks: readonly ScheduleTask[], held: ReadonlySet<string>): readonly string[] {
   return tasks.filter(task => task.word === QUEUED && !held.has(task.task)).map(task => task.task)
 }

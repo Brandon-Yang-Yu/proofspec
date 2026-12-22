@@ -2,13 +2,14 @@ import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { MERGEABLE } from '../schedule/types.ts'
 import { isAncestor } from './git.ts'
-import { manifestFor, readState, writeState } from './queue.ts'
+import { readManifestOf, readState, writeState } from './queue.ts'
 import { teardownTask } from './session.ts'
+import { resolveTarget } from './target.ts'
 
 /**
  * Requirements: settle_task settles a TASK only after re-verifying its landing from git
  * (specs/progress.md) / A scheduling pass rewrites a mergeable TASK's state to merged once
- * its branch has landed in the BASE_BRANCH (specs/schedule.md)
+ * its branch has landed in its TARGET_BRANCH (specs/schedule.md)
  *
  * The one settle, two callers: the `settle_task` tool an executor session calls the moment
  * its own merge lands, and the scheduling pass that keeps running the same check as a
@@ -96,25 +97,28 @@ export type FireSchedulingPass = (plan: SchedulingPassPlan) => void | Promise<vo
 export async function settleTask(options: {
   readonly queueRoot: string
   readonly task: string
-  /** The BASE_BRANCH's name, as the settings file each caller reads gives it. */
+  /** The BASE_BRANCH's name, as the settings file each caller reads gives it: the
+   *  TARGET_BRANCH of a TASK whose MANIFEST names none. */
   readonly baseBranch: string
   readonly fireSchedulingPass?: FireSchedulingPass
 }): Promise<SettleResult> {
-  const manifest = await manifestFor(options.queueRoot, options.task)
-  if (manifest === undefined) {
-    return { ok: false, reason: `TASK ${options.task} cannot be settled: its queue entry has no readable MANIFEST` }
+  const read = await readManifestOf(options.queueRoot, options.task)
+  if (!read.ok) {
+    return { ok: false, reason: `TASK ${options.task} cannot be settled: its queue entry has no readable MANIFEST — ${read.reason}` }
   }
+  const { manifest } = read
   const word = await readState(options.queueRoot, options.task)
   if (word !== MERGEABLE) {
     return { ok: false, reason: `TASK ${options.task} cannot be settled: its state word is ${describe(word)}, not mergeable` }
   }
-  const base = options.baseBranch
-  const landed = await isAncestor({ cwd: options.queueRoot, ancestor: manifest.branch, descendant: base })
+  const target = await resolveTarget(options.queueRoot, manifest, options.baseBranch)
+  if (!target.ok) return { ok: false, reason: `TASK ${options.task} cannot be settled: ${target.reason}` }
+  const landed = await isAncestor({ cwd: options.queueRoot, ancestor: manifest.branch, descendant: target.revision })
   if (!landed.ok) {
-    return { ok: false, reason: `TASK ${options.task} cannot be settled: git could not answer whether its branch ${manifest.branch} landed in ${base} — ${landed.reason}` }
+    return { ok: false, reason: `TASK ${options.task} cannot be settled: git could not answer whether its branch ${manifest.branch} landed in ${target.name} — ${landed.reason}` }
   }
   if (!landed.isAncestor) {
-    return { ok: false, reason: `TASK ${options.task} cannot be settled: its branch ${manifest.branch} has not landed in ${base}` }
+    return { ok: false, reason: `TASK ${options.task} cannot be settled: its branch ${manifest.branch} has not landed in ${target.name}` }
   }
   await writeState(options.queueRoot, options.task, 'merged')
   await fireTheSchedulingPass(options)
