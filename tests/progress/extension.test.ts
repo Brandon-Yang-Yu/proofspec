@@ -1,6 +1,6 @@
 // Capability: progress
 
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import type { ExtensionAPI, ExtensionContext } from '@earendil-works/pi-coding-agent'
@@ -950,6 +950,9 @@ it('triggers nothing on a provider-error stop when either PROOFSPEC_QUEUE_ROOT o
         expect(await readQuestion(sessionDir.root, 'a'), `${at}: a QUESTION under the session's own directory`).toBeUndefined()
         expect(await readQuestion(processDir, 'a'), `${at}: a QUESTION under the process's own directory`).toBeUndefined()
         expect(await readQuestion(processRepo.root, 'a'), `${at}: a QUESTION under the main checkout of the process's worktree`).toBeUndefined()
+        expect(await stateOf(sessionDir.root, 'a'), `${at}: the state word under the session's own directory`).toBe('building')
+        expect(await stateOf(processDir, 'a'), `${at}: the state word under the process's own directory`).toBe('building')
+        expect(await stateOf(processRepo.root, 'a'), `${at}: the state word under the main checkout of the process's worktree`).toBe('building')
       }
     }
   } finally {
@@ -975,6 +978,8 @@ it('parks the TASK under PROOFSPEC_QUEUE_ROOT even when the session\'s own direc
   expect(await stateOf(queueRoot.root, 'a')).toBe('blocked-on-question')
   expect(await readQuestion(queueRoot.root, 'a')).toBeDefined()
   await expect(stat(join(sessionDir.root, '.proofspec'))).rejects.toThrow()
+  // The directory started empty, so any name in it is something the park wrote there.
+  expect(await readdir(sessionDir.root), 'something was written under the session\'s own directory').toEqual([])
 })
 
 // Requirement: A pi executor session that stops on a provider error while its TASK is building parks the TASK for a human

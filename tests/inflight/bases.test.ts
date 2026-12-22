@@ -4,7 +4,7 @@ import { afterEach, expect, it } from 'vitest'
 import { inflight } from '../../src/cli/index.ts'
 import type { Outcome } from '../../src/cli/index.ts'
 import { basesFor, computeGraph } from '../../src/inflight/index.ts'
-import type { TaskEntry, TaskRecord } from '../../src/inflight/index.ts'
+import type { Manifest, TaskEntry, TaskRecord } from '../../src/inflight/index.ts'
 import { cleanupRepos, enterTask, makeGitRepo } from '../cli/support.ts'
 import type { GitRepo } from '../cli/support.ts'
 
@@ -49,6 +49,11 @@ it('reads a TASK carrying no blocked from its merge-base with its TARGET_BRANCH'
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n', 'specs/moved.md': '# moved\n' })
   await enterTask(repo, 'a', { edit: 'specs/cli.md' })
   expect(await writesAfterTheBaseMovedOn(repo, 'a')).toEqual(['cli'])
+
+  const targeting = await makeEpicRepo()
+  await enterTargetingTask(targeting, 'a', { edit: 'specs/own.md', target: 'epic/parser' })
+  await commitOn(targeting, 'epic/parser', 'specs/epic-late.md')
+  expect(await entryOf(targeting, 'a')).toMatchObject(writesOnly('own'))
 })
 
 // Requirement: The graph reads each in-flight TASK from its TARGET_BRANCH
@@ -76,6 +81,14 @@ it('reads a TASK whose blocked names a merged TASK from its TARGET_BRANCH', asyn
   await enterTask(repo, 'b', { edit: 'specs/own.md', blocked: [{ task: 'a', reason: "needs a's parser" }] })
   await repo.write('.proofspec/dispatch/a/state', 'merged')
   expect(await writesAfterTheBaseMovedOn(repo, 'b')).toEqual(['own'])
+
+  const blocked: Manifest['blocked'] = [{ task: 'a', reason: "needs a's parser" }]
+  const targeting = await makeEpicRepo()
+  await enterTask(targeting, 'a', { edit: 'specs/cli.md' })
+  await enterTargetingTask(targeting, 'b', { edit: 'specs/own.md', target: 'epic/parser', blocked })
+  await targeting.write('.proofspec/dispatch/a/state', 'merged')
+  await commitOn(targeting, 'epic/parser', 'specs/epic-late.md')
+  expect(await entryOf(targeting, 'b')).toMatchObject({ ...writesOnly('own'), blockedBy: blocked })
 })
 
 // Requirement: The graph reads each in-flight TASK from its TARGET_BRANCH
@@ -134,6 +147,18 @@ it('carries one named problem for each name in blocked the queue does not hold',
     ],
   })
   expect(await writesAfterTheBaseMovedOn(repo, 'b')).toEqual(['own'])
+
+  const targeting = await makeEpicRepo()
+  await enterTask(targeting, 'keeper', { edit: 'specs/cli.md' })
+  await enterTargetingTask(targeting, 'b', {
+    edit: 'specs/own.md',
+    target: 'epic/parser',
+    blocked: dependent.manifest.blocked,
+  })
+  await commitOn(targeting, 'epic/parser', 'specs/epic-late.md')
+  const entry = await entryOf(targeting, 'b')
+  expect(entry.problems).toEqual([expect.stringContaining('ghost-one'), expect.stringContaining('ghost-two')])
+  expect(entry.writes).toEqual([{ kind: 'capability', name: 'own' }])
 })
 
 // Requirement: The graph reads each in-flight TASK from its TARGET_BRANCH
@@ -157,16 +182,28 @@ async function commitOn(repo: GitRepo, branch: string, path: string): Promise<vo
   await repo.git(['checkout', 'main'])
 }
 
+/** A repository whose `epic/parser` holds work the BASE_BRANCH does not. */
+async function makeEpicRepo(): Promise<GitRepo> {
+  const repo = await makeGitRepo({
+    'specs/cli.md': '# cli\n',
+    'specs/epic-early.md': '# epic-early\n',
+    'specs/epic-late.md': '# epic-late\n',
+    'specs/own.md': '# own\n',
+  })
+  await commitOn(repo, 'epic/parser', 'specs/epic-early.md')
+  return repo
+}
+
 /** Enters a TASK whose branch is cut from the branch its MANIFEST's `target` names. */
 async function enterTargetingTask(
   repo: GitRepo,
   task: string,
-  options: { readonly edit: string; readonly target: string },
+  options: { readonly edit: string; readonly target: string; readonly blocked?: Manifest['blocked'] },
 ): Promise<void> {
   await enterTask(repo, task, { edit: options.edit, onto: options.target })
   await repo.write(
     `.proofspec/dispatch/${task}/MANIFEST`,
-    JSON.stringify({ intentRef: 'docs/x.md', branch: `work/${task}`, target: options.target }),
+    JSON.stringify({ intentRef: 'docs/x.md', branch: `work/${task}`, target: options.target, blocked: options.blocked }),
   )
 }
 

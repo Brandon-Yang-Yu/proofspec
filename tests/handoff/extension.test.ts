@@ -164,7 +164,8 @@ it('refuses a TASK name containing a space before anything is written', async ()
 it('refuses a TASK name containing an uppercase letter before anything is written', async () => {
   const repo = await makeRepo({})
 
-  const result = await runEnqueueTask(repo.root, { ...VALID_INPUT, task: 'A-real-task' })
+  // Past the first position, so the start-with-a-lowercase-letter rule cannot be what refuses it.
+  const result = await runEnqueueTask(repo.root, { ...VALID_INPUT, task: 'a-Real-task' })
 
   expect(result.ok).toBe(false)
   expect(await queueDirExists(repo.root)).toBe(false)

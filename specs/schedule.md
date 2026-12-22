@@ -166,7 +166,7 @@ TASK's dispatch hostage to the LEASE on one.
 - "A pass whose only queued TASK waits on a missing target branch runs with no startSession action given" → tests/schedule/end-to-end.test.ts
 - "A queued TASK that names no `target` is started even when no branch has the BASE_BRANCH's name" → tests/schedule/end-to-end.test.ts
 - "A queued TASK whose `target` names a branch that does not exist is not started" → tests/schedule/end-to-end.test.ts
-- "A queued, unheld TASK is ready" → tests/schedule/lease.test.ts
+- "A queued, unheld TASK that names no `target` is ready" → tests/schedule/lease.test.ts
 - "A ready TASK starts a session and takes a LEASE" → tests/schedule/end-to-end.test.ts
 - "A ready TASK with no LEASE decides to take one" → tests/schedule/lease.test.ts
 - "A ready TASK with no startSession action given cannot run" → tests/schedule/end-to-end.test.ts

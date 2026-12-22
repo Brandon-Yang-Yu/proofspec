@@ -918,6 +918,8 @@ it('does not repeat pruning, dispatching, or raising across two passes run back 
   await repo.write('.proofspec/dispatch/a/state', 'merged')
   await enterTask(repo, 'c', { edit: 'specs/cli.md' })
   await enterTask(repo, 'd', { edit: 'specs/cli.md' })
+  // Already being worked on, so `c` is the one ready TASK while the two still share a file.
+  await repo.write('.proofspec/dispatch/d/state', 'building')
   const actions = fakeActions({ judge: async () => ({ kind: 'unresolved' }) })
 
   const first = planOf(await schedule({ cwd: repo.root, schedule: actions }))
@@ -925,9 +927,10 @@ it('does not repeat pruning, dispatching, or raising across two passes run back 
 
   expect(first.pruned).toEqual(['a'])
   expect(second.pruned).toEqual([])
-  expect([...first.started].sort()).toEqual(['c', 'd'])
+  expect(first.started).toEqual(['c'])
   expect(second.started).toEqual([])
-  expect([...second.blocked].sort()).toEqual(['c', 'd'])
+  expect(actions.startedSessions).toEqual(['c'])
+  expect(second.blocked).toEqual(['c'])
   expect(first.raised).toHaveLength(1)
   expect(second.raised).toEqual([])
 })
@@ -1143,11 +1146,15 @@ it('cannot run a pass with a ready TASK and no countSessions action', async () =
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
   await enterTask(repo, 'a', { edit: 'specs/cli.md' })
 
+  const startedSessions: string[] = []
+
   // Every other action given, so the refusal can only be pinned on the missing countSessions.
   const outcome = await schedule({
     cwd: repo.root,
     schedule: {
-      startSession: async () => {},
+      startSession: async task => {
+        startedSessions.push(task)
+      },
       judge: async () => ({ kind: 'resolved' }),
       notifyHuman: async () => {},
     },
@@ -1155,6 +1162,7 @@ it('cannot run a pass with a ready TASK and no countSessions action', async () =
 
   expect(outcome.kind).toBe('cannot-run')
   expect(outcome).toEqual({ kind: 'cannot-run', reason: expect.stringContaining('countSessions') })
+  expect(startedSessions).toEqual([])
 })
 
 // Requirement: A scheduling pass is triggered by events, not a resident process or a timer

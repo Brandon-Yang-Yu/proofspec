@@ -494,13 +494,23 @@ it('orders TASKs by name alone, whatever their ages or words', async () => {
   // Three readable rows plus one unreadable TASK, with the ages and the words each
   // scrambled against the names: neither age direction, nor any word-priority rule,
   // can reproduce the name order the THEN pins, and the problem TASK never reaches
-  // the rows at all.
+  // the rows at all. The heartbeats and the phases are scrambled the same way, the outer
+  // two names sharing one phase word so no priority among words can put mike between them.
   const repo = await makeRepo({
     ...queueEntry('zulu', { state: 'queued' }),
     ...queueEntry('mike', { state: 'blocked-on-question' }),
     ...queueEntry('alpha', { state: 'queued' }),
     ...queueEntry('bravo', { manifest: '{' }),
+    '.proofspec/dispatch/zulu/heartbeat': 'beat',
+    '.proofspec/dispatch/mike/heartbeat': 'beat',
+    '.proofspec/dispatch/alpha/heartbeat': 'beat',
   })
+  await writePhase(repo.root, 'zulu', { phase: 'review', round: 1, since: msBeforeNow(120_000) })
+  await writePhase(repo.root, 'mike', { phase: 'build', round: 1, since: msBeforeNow(60_000) })
+  await writePhase(repo.root, 'alpha', { phase: 'review', round: 1, since: msBeforeNow(600_000) })
+  await writtenAgo(repo, '.proofspec/dispatch/zulu/heartbeat', 300)
+  await writtenAgo(repo, '.proofspec/dispatch/mike/heartbeat', 900)
+  await writtenAgo(repo, '.proofspec/dispatch/alpha/heartbeat', 40)
   await writtenAgo(repo, '.proofspec/dispatch/zulu/state', 86_400)
   await writtenAgo(repo, '.proofspec/dispatch/alpha/state', 3_600)
   await writtenAgo(repo, '.proofspec/dispatch/mike/state', 5)
@@ -508,6 +518,12 @@ it('orders TASKs by name alone, whatever their ages or words', async () => {
   const outcome = await docket({ cwd: repo.root, now: NOW, docket: { listSessions: async () => [] } })
 
   expect(reportOf(outcome).rows.map(row => row.task)).toEqual(['alpha', 'mike', 'zulu'])
+  // The scramble is only worth holding if the rows really carry it.
+  expect(reportOf(outcome).rows.map(row => [row.heartbeatAgeSeconds, row.phase, row.phaseAgeSeconds])).toEqual([
+    [40, 'review', 600],
+    [900, 'build', 60],
+    [300, 'review', 120],
+  ])
 })
 
 // Requirement: The docket reports, and judges nothing

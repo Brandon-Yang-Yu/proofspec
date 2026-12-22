@@ -30,7 +30,8 @@ function taskRead(task: string, capabilities: readonly CapabilityRead[]): TaskCa
 // Scenario: A rewritten requirement's description is answered as reworded, carrying both texts
 // GIVEN a TASK whose branch rewrote one requirement's description
 // WHEN the census is computed
-// THEN that requirement is answered as reworded, carrying the description as the base had it and as the branch now has it
+// THEN that requirement is answered as reworded, carrying the description as it stood where the
+//      branch left its TARGET_BRANCH and as the branch now has it
 it('answers a rewritten requirement as reworded, carrying both texts', () => {
   const before = spec({ requirements: [requirement('A bare command answers something', 'the old text')] })
   const after = spec({ requirements: [requirement('A bare command answers something', 'the new text')] })

@@ -69,8 +69,8 @@ it('excludes a held TASK from readiness even while queued', () => {
 })
 
 // Requirement: Dispatching a ready TASK starts exactly one executor session
-// Scenario: A queued, unheld TASK is ready
-// GIVEN a queued TASK that is not held on any other TASK
+// Scenario: A queued, unheld TASK that names no `target` is ready
+// GIVEN a queued TASK that names no `target` and is not held on any other TASK
 // WHEN a scheduling pass decides which TASK are ready
 // THEN that TASK is ready
 it('includes a queued, unheld TASK as ready', () => {

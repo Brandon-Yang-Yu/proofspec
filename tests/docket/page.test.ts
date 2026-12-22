@@ -296,9 +296,6 @@ async function runPage(mode: PageMode) {
   // any invocation the script attempts throws the way it would against a bare object —
   // the list stays the honest record of a script that invokes nothing.
   const elementActs: string[] = []
-  // The page's elements as the browser nests them: everything the script can hold a
-  // selection inside hangs off the body, so the selection guard's walk up the tree arrives.
-  const bodyElement: PageElement = { innerHTML: '', hidden: false, parentNode: null }
   const guard = <T extends PageElement>(key: string, made: T): T => new Proxy(made, {
     get(target, prop) {
       if (typeof prop === 'string') elementReads.add(`${key}.${prop}`)
@@ -309,6 +306,10 @@ async function runPage(mode: PageMode) {
       return Reflect.set(target, prop, value)
     },
   })
+  // The page's elements as the browser nests them: everything the script can hold a
+  // selection inside hangs off the body, so the selection guard's walk up the tree arrives.
+  // The body is recorded like any element: a handler hung on it is a control too.
+  const bodyElement = guard('body', { innerHTML: '', hidden: false, parentNode: null })
   const fabricate = (key: string): PageElement => {
     const made: PageElement = { innerHTML: '', hidden: false, parentNode: bodyElement }
     const guarded = guard(key, made)
@@ -388,8 +389,13 @@ async function runPage(mode: PageMode) {
     renewals,
     touched,
     flush,
+    /** Opens a selection where a browser anchors one: in a text node, under the row, cell,
+     *  and code that hold it. Those nodes record under the section's own id. */
     selectWithin(id: string): void {
-      selection = { isCollapsed: false, anchorNode: elements.get(id) }
+      const childOf = (parentNode: PageElement): PageElement => guard(id, { innerHTML: '', hidden: false, parentNode })
+      const row = childOf(element(id))
+      const code = childOf(childOf(row))
+      selection = { isCollapsed: false, anchorNode: childOf(code) }
     },
     clearSelection(): void {
       selection = { isCollapsed: true, anchorNode: null }
@@ -504,6 +510,12 @@ it('shows every age exactly as the last answer held it', async () => {
     const inPhase = cellsOf(rowOf(rows, task))[4]
     expect(inPhase).toContain('—')
     expect(inPhase).not.toMatch(/[0-9]/)
+  }
+  // The missing heartbeat the same way, in the last-move cell (the sixth) of each row without one.
+  for (const task of ['base-task', 'early', 'settled']) {
+    const lastMove = cellsOf(rowOf(rows, task))[5]
+    expect(lastMove).toContain('no heartbeat')
+    expect(lastMove).not.toMatch(/[0-9]/)
   }
   // Each answered age pinned to its own row's own cell — in-phase the fifth, heartbeat the
   // sixth — so a phase-totals cell carrying the same spelling cannot answer for it.
@@ -724,14 +736,12 @@ it('stands TASKs that are not held before TASKs that are held, in name order wit
     outstanding: [],
   }
   const { elements } = await renderPageWith(mixed)
-  const rowsHtml = elements.get('rows')?.innerHTML ?? ''
+  const heading = '<tr class="group"><th colspan="8" scope="colgroup">Held</th></tr>'
 
   // Not-held before held, name order within each group: brooke, coral, done-one, done-two,
   // freed, quay, zulu — the merged entries and the TASK every blocker of which has merged
   // among the not-held — then the one Held subheading, then amber and york, whose names
   // sort before the free TASKs' but whose rows wait behind the heading.
-  const at = (task: string): number => rowsHtml.indexOf(`<td>${task}`)
-  expect(at('brooke')).toBeGreaterThan(-1)
   const notHeldPairs = [
     ['brooke', 'coral'],
     ['coral', 'done-one'],
@@ -740,17 +750,19 @@ it('stands TASKs that are not held before TASKs that are held, in name order wit
     ['freed', 'quay'],
     ['quay', 'zulu'],
   ] as const
-  for (const [before, after] of notHeldPairs) {
-    expect(at(before)).toBeLessThan(at(after))
+  // The rows the script renders and the rows the server ships alike.
+  for (const rowsHtml of [elements.get('rows')?.innerHTML ?? '', shippedInner(shippedMarkup(mixed), 'rows', 'tbody')]) {
+    const at = (task: string): number => rowsHtml.indexOf(`<td>${task}`)
+    expect(at('brooke')).toBeGreaterThan(-1)
+    for (const [before, after] of notHeldPairs) {
+      expect(at(before)).toBeLessThan(at(after))
+    }
+    expect(at('zulu')).toBeLessThan(rowsHtml.indexOf(heading))
+    expect(rowsHtml.indexOf(heading)).toBeLessThan(at('amber'))
+    expect(at('amber')).toBeLessThan(at('york'))
+    // The heading is the partition's whole furniture — exactly one.
+    expect((rowsHtml.match(/<tr class="group">/g) ?? []).length).toBe(1)
   }
-  const heading = '<tr class="group"><th colspan="8" scope="colgroup">Held</th></tr>'
-  expect(at('zulu')).toBeLessThan(rowsHtml.indexOf(heading))
-  expect(rowsHtml.indexOf(heading)).toBeLessThan(at('amber'))
-  expect(at('amber')).toBeLessThan(at('york'))
-  // The heading is the partition's whole furniture — exactly one — and it stands in the
-  // markup the server ships no less than in the rows the script renders.
-  expect((rowsHtml.match(/<tr class="group">/g) ?? []).length).toBe(1)
-  expect(shippedMarkup(mixed)).toContain(heading)
   // Nothing held, no heading: the partition leaves no furniture behind when the held group
   // is empty.
   const free: Docket = {
@@ -1320,6 +1332,9 @@ it('carries the docket\'s facts as visible content in the markup it ships', () =
   // Each round is the bare number in the round column (the third cell) of its own row.
   expect(cellsOf(rowOf(rows, 'alpha'))[2]).toBe('2')
   expect(cellsOf(rowOf(rows, 'stacked'))[2]).toBe('1')
+  // The phase age and the heartbeat age stand in their own cells, the fifth and the sixth.
+  expect(cellsOf(rowOf(rows, 'alpha')).slice(4, 6)).toEqual(['1h 40m 0s', '1m 30s'])
+  expect(cellsOf(rowOf(rows, 'stacked')).slice(4, 6)).toEqual(['4m 10s', '12s'])
   // Both merged rows carry the landed badge beside their own name, in their own first cell.
   expect(cellsOf(rowOf(rows, 'base-task'))[0]).toContain('base-task')
   expect(cellsOf(rowOf(rows, 'base-task'))[0]).toContain('landed')
@@ -1361,8 +1376,9 @@ it('ships a viewport meta and both color schemes, and no theme machinery in the 
   const page = docketPage(ANSWER, ARCHIVE)
   const run = await renderPageWith(ANSWER)
 
-  expect(page).toContain('<meta name="viewport" content="width=device-width, initial-scale=1">')
-  expect(page).toContain('<meta name="color-scheme" content="light dark">')
+  const head = /<head>([\s\S]*?)<\/head>/.exec(page)?.[1]
+  expect(head).toContain('<meta name="viewport" content="width=device-width, initial-scale=1">')
+  expect(head).toContain('<meta name="color-scheme" content="light dark">')
   expect(page).toContain('@media (prefers-color-scheme: dark)')
   // The redo's negative craft constraints, pinned on the stylesheet the way the
   // content-target guard pins its own family: the look is color and line alone.
@@ -1418,6 +1434,13 @@ it('ships an empty docket with its absences spelled as absences', async () => {
   expect(markup).toContain('<p id="archive-empty">')
   expect(markup).toContain('<h2 id="problems-heading" hidden>')
   expect(markup).toContain('<h2 id="rulings-heading" hidden>')
+  // The script sets the same visibility itself, so a refresh cannot undo what the page shipped.
+  for (const id of ['empty', 'archive-empty']) {
+    expect(page.elements.get(id)?.hidden).toBe(false)
+  }
+  for (const id of ['problems-heading', 'problems', 'rulings-heading', 'rulings']) {
+    expect(page.elements.get(id)?.hidden).toBe(true)
+  }
   expect(shippedInner(markup, 'rows', 'tbody')).toBe(page.elements.get('rows')?.innerHTML)
   expect(page.elements.get('rows')?.innerHTML).toBe('')
 })

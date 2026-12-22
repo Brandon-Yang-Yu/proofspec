@@ -218,12 +218,18 @@ it('answers with a count for each requirement the change reached', async () => {
 //      branch point is HEAD and would answer nothing over what the next push publishes
 it('measures from the upstream tip when it runs on main', async () => {
   const repo = await makeGitRepo(inSync())
+  // Origin's main stands a commit behind the upstream, which is another remote's, so the
+  // base tells the two apart.
+  await repo.git(['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+  await repo.write('docs/published.md', 'published to the upstream alone\n')
+  await repo.git(['add', '-A'])
+  await repo.git(['commit', '-m', 'published'])
   const published = await repo.git(['rev-parse', 'HEAD'])
-  await repo.git(['update-ref', 'refs/remotes/origin/main', published])
+  await repo.git(['update-ref', 'refs/remotes/fork/main', published])
   // The fetch refspec is what lets `main@{upstream}` resolve to that tracking ref; a
   // clone has it, a hand-built fixture does not until it is written here.
-  await repo.git(['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'])
-  await repo.git(['config', 'branch.main.remote', 'origin'])
+  await repo.git(['config', 'remote.fork.fetch', '+refs/heads/*:refs/remotes/fork/*'])
+  await repo.git(['config', 'branch.main.remote', 'fork'])
   await repo.git(['config', 'branch.main.merge', 'refs/heads/main'])
   await repo.write(TEST_PATH, bodyEdited())
   await repo.git(['add', '-A'])

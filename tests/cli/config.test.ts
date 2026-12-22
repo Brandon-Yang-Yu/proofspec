@@ -422,7 +422,10 @@ it('answers every setting from a file holding all six keys', async () => {
 
   const fileSettings = { executor: 'claude', baseBranch: 'bDev', judgeBin: 'claude', judgeTimeoutMs: 45_000, maxSessions: 7, testRefactorSessions: 3 }
   expect(await settingsReadFrom(fileSettings)).toEqual({ ok: true, settings: fileSettings })
-}, 30_000)
+
+  // The census, settle_task, and a scheduling pass measure against the named branch too.
+  expect(await branchesTheSessionToolsAndAPassMeasureBy(fileSettings)).toEqual({ census: 'bDev', settleTask: 'bDev', pass: 'bDev' })
+}, 60_000)
 
 // Requirement: Project settings are read from one file at the queue root
 // Scenario: With no settings file, every key takes its default

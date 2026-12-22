@@ -226,6 +226,9 @@ it('removes the settled TASK\'s worktree and frees its branch for a later dispat
   await teardownTask(repo.root, 'a')
 
   await expect(readFile(join(repo.root, '.proofspec', 'worktrees', 'a', '.git'), 'utf8')).rejects.toThrow()
+  // git adds a worktree over an empty directory without complaint, so a leftover one would
+  // pass every other check here.
+  expect(existsSync(join(repo.root, '.proofspec', 'worktrees', 'a'))).toBe(false)
   // The collision the first unattended dispatch died on: a worktree registration left holding
   // the branch after its directory was gone. Re-adding must succeed without --force and
   // without a manual prune — that is what "freed" means here, not merely the empty path.
@@ -350,6 +353,15 @@ async function runnerScriptFrom(start: TmuxCommand): Promise<string> {
   const scriptPath = start.args[start.args.indexOf('sh') + 1]
   expect(scriptPath).toBeDefined()
   return readFile(scriptPath!, 'utf8')
+}
+
+/** The start command with its throwaway handoff directory, fresh on every build, replaced by a
+ *  fixed word, so two builds can be compared whole. */
+function withoutHandoffDirectory(start: TmuxCommand): TmuxCommand {
+  const scriptPath = start.args[start.args.indexOf('sh') + 1]
+  expect(scriptPath).toBeDefined()
+  const handoffDirectory = dirname(scriptPath!)
+  return { ...start, args: start.args.map(arg => arg.replace(handoffDirectory, '<handoff>')) }
 }
 
 /** A base branch name only a settings file in these proofs ever names — distinctive enough
@@ -596,15 +608,20 @@ it('starts the pi invocation for a TASK with no executor record when the setting
   // script is the absent-key build's own script, byte for byte — pins included, since the
   // scenarios above prove what the absent-key build's script carries.
   await writeSettings(queue.root, {})
-  const absentKeyScript = await runnerScriptFrom(build()[1])
+  const [, absentKeyStart] = build()
+  const absentKeyScript = await runnerScriptFrom(absentKeyStart)
   await expect(absentKeyScript).toMatch(/^exec pi\b/)
-  expect(build()[1].args.join('\n')).not.toContain('PROOFSPEC_MCP_CONFIG')
+  expect(absentKeyStart.args.join('\n')).not.toContain('PROOFSPEC_MCP_CONFIG')
 
   await writeSettings(queue.root, { executor: 'pi' })
-  const namedPiScript = await runnerScriptFrom(build()[1])
+  const [, namedPiStart] = build()
+  const namedPiScript = await runnerScriptFrom(namedPiStart)
   await expect(namedPiScript).toMatch(/^exec pi\b/)
-  expect(build()[1].args.join('\n')).not.toContain('PROOFSPEC_MCP_CONFIG')
+  expect(namedPiStart.args.join('\n')).not.toContain('PROOFSPEC_MCP_CONFIG')
   expect(namedPiScript, 'naming pi must carry the absent-key build\'s own pinned runner script').toBe(absentKeyScript)
+  // The script only names environment variables; the pins and the kickoff themselves ride the
+  // start command, so the commands must match too.
+  expect(withoutHandoffDirectory(namedPiStart)).toEqual(withoutHandoffDirectory(absentKeyStart))
 })
 
 // Requirement: The bare CLI's startSession opens the TASK's own worktree and starts the TASK's harness there, headed

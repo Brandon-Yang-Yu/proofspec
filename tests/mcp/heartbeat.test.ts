@@ -1,7 +1,7 @@
 // Capability: mcp
 
 import { execFile, spawn } from 'node:child_process'
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative as relativePath, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -374,9 +374,11 @@ it('performs the same heartbeat write into the TASK\'s entry that the pi events 
 
   const eventHeartbeat = await readHeartbeat(repo.root, 'a')
   expect(eventHeartbeat, 'the pi event wrote no heartbeat to hold the shape against').toBeDefined()
-  // Deleting the event's heartbeat before the CLI runs is what proves the CLI's write stands
-  // on its own — the same trick the progress transport's own proof uses per event.
-  await rm(heartbeatPath(repo.root, 'a'), { force: true })
+  // A stale heartbeat stands in the entry before the CLI runs: only an entry that refreshes a
+  // heartbeat already there, not one that merely creates a missing one, moves it forward.
+  const staleHeartbeat = '2026-01-01T00:00:00.000Z'
+  await writeEntryFile({ root: repo.root, task: 'a', name: 'heartbeat', bytes: staleHeartbeat })
+  const startedAt = Date.now()
 
   const run = await runHeartbeatEntry({ PROOFSPEC_QUEUE_ROOT: repo.root, PROOFSPEC_TASK: 'a' })
 
@@ -390,6 +392,7 @@ it('performs the same heartbeat write into the TASK\'s entry that the pi events 
     entryHeartbeat !== undefined && isIsoInstant(entryHeartbeat),
     `the CLI's heartbeat ${JSON.stringify(entryHeartbeat)} is not the shape the pi event's write leaves`,
   ).toBe(true)
+  expect(Date.parse(entryHeartbeat ?? ''), 'the CLI left the stale heartbeat unrefreshed').toBeGreaterThanOrEqual(startedAt)
 })
 
 // Requirement: A heartbeat CLI entry performs the same heartbeat write, called by the Claude Code hooks
@@ -655,13 +658,12 @@ it('adds no second copy of the heartbeat\'s or the provider-error entry\'s hook 
 
   // Two starts for one TASK — the shape a retry after a dead first session takes, with the
   // worktree (and its settings file) reused rather than recreated.
-  await withFakeTmux(async () => {
-    await tmuxStartSession(repo.root, 'a')
-    await tmuxStartSession(repo.root, 'a')
-  })
+  const settingsPath = join(repo.root, '.proofspec', 'worktrees', 'a', '.claude', 'settings.local.json')
+  await withFakeTmux(() => tmuxStartSession(repo.root, 'a'))
+  const settingsAfterFirstStart = await readSettings(settingsPath)
+  await withFakeTmux(() => tmuxStartSession(repo.root, 'a'))
 
-  const worktree = join(repo.root, '.proofspec', 'worktrees', 'a')
-  const settings = await readSettings(join(worktree, '.claude', 'settings.local.json'))
+  const settings = await readSettings(settingsPath)
   expect(settings, 'the dispatched Claude Code session carries no hooks config').toBeDefined()
   if (settings === undefined) return
   // Equality with the wiring the first dispatch wrote — not a count — because the claim
@@ -678,4 +680,6 @@ it('adds no second copy of the heartbeat\'s or the provider-error entry\'s hook 
     hookCommands(settings, 'StopFailure'),
     'the StopFailure hooks did not stand as they were after the re-dispatch',
   ).toEqual([providerErrorCommand])
+  // The commands alone would miss a changed matcher, a regrouped hook, or an empty group added.
+  expect(settings, 'the wiring did not stand as the first start left it').toEqual(settingsAfterFirstStart)
 })
