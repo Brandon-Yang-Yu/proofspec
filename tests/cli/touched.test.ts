@@ -928,9 +928,15 @@ it('finds the TASK by its branch in the main checkout and in a worktree elsewher
   await repo.git(['checkout', 'main'])
   await repo.git(['worktree', 'add', elsewhere, 'work/task'])
   const inWorktree = await touched({ cwd: elsewhere })
+  // The entry is found by its MANIFEST alone, whatever its state word says and with none at all.
+  await repo.write('.proofspec/dispatch/task/state', 'merged')
+  const onceMerged = await touched({ cwd: elsewhere })
+  await rm(join(repo.root, '.proofspec/dispatch/task/state'))
+  const withNoState = await touched({ cwd: elsewhere })
 
-  expect(measured(inMainCheckout)).toEqual({ base: target, reached: ['own work'] })
-  expect(measured(inWorktree)).toEqual({ base: target, reached: ['own work'] })
+  for (const outcome of [inMainCheckout, inWorktree, onceMerged, withNoState]) {
+    expect(measured(outcome)).toEqual({ base: target, reached: ['own work'] })
+  }
 })
 
 // Requirement: A command says which scenarios a change touched
@@ -970,6 +976,16 @@ it('reaches nothing on a TASK branch just cut from an unpublished target', async
   await repo.git(['checkout', '-b', 'work/task', TARGET])
 
   expect(measured(await touched({ cwd: repo.root }))).toEqual({ base: target, reached: [] })
+
+  // The branch named main is a target like any other where the settings file names another base.
+  await repo.git(['branch', 'trunk', main])
+  await publishAt(repo, { branch: 'trunk', commit: main })
+  await repo.write('.proofspec/config.json', JSON.stringify({ baseBranch: 'trunk' }))
+  const unpublished = await commitWork(repo, { on: 'main', work: 'unpublished work' })
+  await queueEntry(repo, { task: 'onto-main', branch: 'work/onto-main', target: 'main' })
+  await repo.git(['checkout', '-b', 'work/onto-main', 'main'])
+
+  expect(measured(await touched({ cwd: repo.root }))).toEqual({ base: unpublished, reached: [] })
 })
 
 // Requirement: A command says which scenarios a change touched

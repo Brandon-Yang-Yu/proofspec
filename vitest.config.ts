@@ -6,5 +6,8 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     environment: 'node',
+    // Many tests build real git repositories, which passes the default five seconds on a machine
+    // that is also running other suites.
+    testTimeout: 30_000,
   },
 })

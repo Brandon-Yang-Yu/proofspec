@@ -1,7 +1,7 @@
 // Capability: cli
 
 import { execFile } from 'node:child_process'
-import { readFile, stat } from 'node:fs/promises'
+import { readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, expect, it } from 'vitest'
@@ -293,7 +293,7 @@ it('settles through a scheduling pass against the branch the settings file names
   await expect(readFile(join(repo.root, '.proofspec', 'archive', 'passed', 'state'), 'utf8')).resolves.toBe('merged')
   await expect(stat(join(repo.root, '.proofspec', 'worktrees', 'passed'))).rejects.toThrow()
   await expect(sessionGoneWithin('passed', 5000)).resolves.toBe(true)
-}, 10000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: settle_task settles a TASK whose branch landed in the branch the settings file names
@@ -326,7 +326,7 @@ it('settles through settle_task against the branch the settings file names', asy
   await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'handed', 'state'), 'utf8')).resolves.toBe('merged')
   await expect(stat(join(repo.root, '.proofspec', 'worktrees', 'handed'))).rejects.toThrow()
   await expect(sessionGoneWithin('handed', 5000)).resolves.toBe(true)
-}, 10000)
+}, 60000)
 
 /** Drives each of the five places that ask git about the base branch — touched, impact, the
  *  census, settle_task, a scheduling pass — through one repo whose work is built on main, asserting
@@ -425,7 +425,7 @@ it('takes main in every place when no baseBranch is named', async () => {
   }
   await everyPlaceMeasuresAgainstMain(files)
   await everyPlaceMeasuresAgainstMain({ ...files, '.proofspec/config.json': '{}' })
-}, 20000)
+}, 60000)
 
 /** A repo whose BASE_BRANCH is `bDev`, holding three TASKs that target `release`, each cut from
  *  it after it gained work `bDev` lacks. `measured` has changed a proof, a source file and a
@@ -518,7 +518,7 @@ it('asks about the branch a target names in every place', async () => {
   const { repo, cutAt } = await targetedQueue()
 
   expect(await askEveryPlace(repo)).toEqual(answersByTarget(cutAt))
-}, 30000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: Every place reads the branch when a tag shares the TARGET_BRANCH's name
@@ -532,7 +532,7 @@ it('reads the branch and not a tag of the same name in every place', async () =>
   await tagAt(repo, 'release', 'work/measured')
 
   expect(await askEveryPlace(repo)).toEqual(answersByTarget(cutAt))
-}, 30000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: The diff base impact measures from is the branch the settings file names
@@ -555,7 +555,7 @@ it('measures impact from the branch the settings file names', async () => {
 
   expect(report.base).toBe(leftAt)
   expect(filesOn(report)).toEqual(['src/own.ts'])
-}, 20000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: On a TASK's branch impact measures from where it left the TASK's TARGET_BRANCH
@@ -575,12 +575,17 @@ it('measures impact on a TASK branch from where it left its target', async () =>
   await repo.git(['worktree', 'remove', worktree])
   await repo.git(['checkout', 'work/aimed'])
   const inMainCheckout = impactOf(await impactIn(repo.root))
+  // The entry is found by its MANIFEST alone, whatever its state word says and with none at all.
+  await repo.write('.proofspec/dispatch/aimed/state', 'merged')
+  const onceMerged = impactOf(await impactIn(repo.root))
+  await rm(join(repo.root, '.proofspec/dispatch/aimed/state'))
+  const withNoState = impactOf(await impactIn(repo.root))
 
-  for (const report of [inWorktree, inMainCheckout]) {
+  for (const report of [inWorktree, inMainCheckout, onceMerged, withNoState]) {
     expect(report.base).toBe(cutAt)
     expect(filesOn(report)).toEqual(['src/own.ts'])
   }
-}, 20000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: On a branch no queue entry names impact measures from the BASE_BRANCH
@@ -605,7 +610,7 @@ it('measures impact on a branch no entry names from the base branch', async () =
     expect(report.base).toBe(mainAt)
     expect(filesOn(report)).toEqual(['src/held.ts', 'src/own.ts'])
   }
-}, 20000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: On a TASK branch with no commits of its own impact never counts unpublished work in its TARGET_BRANCH
@@ -630,7 +635,21 @@ it('names no changed file on a TASK branch just cut from an unpublished target',
 
   expect(report.base).toBe(cutAt)
   expect(filesOn(report)).toEqual([])
-}, 20000)
+
+  // The branch named main is a target like any other where the settings file names another base.
+  await repo.git(['branch', 'trunk', 'main'])
+  await repo.git(['update-ref', 'refs/remotes/origin/trunk', 'trunk'])
+  await repo.write('.proofspec/config.json', JSON.stringify({ baseBranch: 'trunk' }))
+  const unpublished = await commitFile(repo, { on: 'main', path: 'src/onto-main.ts' })
+  await repo.git(['branch', 'work/onto-main', 'main'])
+  await writeEntry(repo, 'onto-main', manifestOf({ branch: 'work/onto-main', target: 'main' }))
+  await repo.git(['checkout', 'work/onto-main'])
+
+  const ontoMain = impactOf(await impactIn(repo.root))
+
+  expect(ontoMain.base).toBe(unpublished)
+  expect(filesOn(ontoMain)).toEqual([])
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: On any other branch with no commits of its own impact measures from the BASE_BRANCH's published tip
@@ -655,7 +674,7 @@ it('measures impact from the published tip on any other branch with no commits',
     expect(report.base, branch).toBe(published)
     expect(filesOn(report), branch).toEqual(['src/unpublished.ts'])
   }
-}, 20000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: A TARGET_BRANCH that does not exist is a cannot-run for impact
@@ -673,7 +692,7 @@ it('cannot run impact when the target does not exist', async () => {
 
   await tagAt(repo, 'release', cutAt)
   expectCannotRun(await impactIn(repo.root))
-}, 20000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: A TASK that names no `target` is a cannot-run for impact when the BASE_BRANCH does not exist
@@ -690,7 +709,7 @@ it('cannot run impact for an untargeted TASK when the base branch does not exist
   await repo.git(['checkout', 'work/untargeted'])
 
   expectCannotRun(await impactIn(repo.root))
-}, 20000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: A TASK's own worktree whose MANIFEST cannot be read is a cannot-run for impact
@@ -717,7 +736,7 @@ it('cannot run impact in a TASK worktree whose MANIFEST cannot be read', async (
     await writeEntry(repo, 'parser', manifest)
     expectCannotRun(await impactIn(worktree))
   }
-}, 20000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: Another TASK's unreadable MANIFEST does not stop impact
@@ -735,7 +754,7 @@ it('answers impact past the unreadable MANIFEST of another TASK', async () => {
 
   expect(report.base).toBe(cutAt)
   expect(filesOn(report)).toEqual(['src/own.ts'])
-}, 20000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: Two queue entries naming the checked-out branch with different TARGET_BRANCHes are a cannot-run for impact
@@ -761,7 +780,7 @@ it('cannot run impact when two entries give the branch different targets', async
     expect(reason).toContain('claims-release')
     expect(reason).toContain('claims-another')
   }
-}, 20000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: Two queue entries naming the checked-out branch with the same TARGET_BRANCH let impact run
@@ -784,7 +803,7 @@ it('runs impact when two entries give the branch the same target', async () => {
   const oneNamed = impactOf(await impactIn(repo.root))
   expect(oneNamed.base).toBe(mainAt)
   expect(filesOn(oneNamed)).toEqual(['src/held.ts', 'src/own.ts'])
-}, 20000)
+}, 60000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name
 // Scenario: A revision given on the command line is what impact measures from where the TARGET_BRANCH could not be settled
@@ -817,4 +836,4 @@ it('measures impact from the revision given where the target could not be settle
   await writeEntry(repo, 'rival', manifestOf({ branch: 'work/aimed', target: 'main' }))
   await repo.git(['checkout', 'work/aimed'])
   await expectMeasuredFromSince(repo.root)
-}, 20000)
+}, 60000)
