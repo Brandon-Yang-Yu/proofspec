@@ -948,10 +948,10 @@ it('triggers nothing on a provider-error stop when either PROOFSPEC_QUEUE_ROOT o
         expect(await readQuestion(repo.root, 'a'), at).toBeUndefined()
         expect(await stateOf(repo.root, 'a'), at).toBe('building')
         expect(await readQuestion(sessionDir.root, 'a'), `${at}: a QUESTION under the session's own directory`).toBeUndefined()
-        expect(await readQuestion(processDir, 'a'), `${at}: a QUESTION under the process's own directory`).toBeUndefined()
-        expect(await readQuestion(processRepo.root, 'a'), `${at}: a QUESTION under the main checkout of the process's worktree`).toBeUndefined()
         expect(await stateOf(sessionDir.root, 'a'), `${at}: the state word under the session's own directory`).toBe('building')
+        expect(await readQuestion(processDir, 'a'), `${at}: a QUESTION under the process's own directory`).toBeUndefined()
         expect(await stateOf(processDir, 'a'), `${at}: the state word under the process's own directory`).toBe('building')
+        expect(await readQuestion(processRepo.root, 'a'), `${at}: a QUESTION under the main checkout of the process's worktree`).toBeUndefined()
         expect(await stateOf(processRepo.root, 'a'), `${at}: the state word under the main checkout of the process's worktree`).toBe('building')
       }
     }
