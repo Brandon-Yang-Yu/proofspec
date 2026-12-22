@@ -114,6 +114,10 @@ it('refuses a target no local branch has the name of', async () => {
     // The spelling git itself resolves, so a check that only asked for a revision would take it.
     callFor('names-remote-in-full', { target: 'origin/remote-only' }),
     callFor('names-empty', { target: '' }),
+    // Where the disk ignores letter case, git's own lookup of one name takes this for the branch.
+    callFor('names-another-case', { target: FIRST_RELEASE.toUpperCase() }),
+    // A pattern the branches match, so a check that listed by it would take it for one of them.
+    callFor('names-a-pattern', { target: 'release-*' }),
   ]
 
   const results = await enqueueEach(repo, calls)

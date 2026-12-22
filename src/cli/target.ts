@@ -34,12 +34,14 @@ export async function resolveTarget(cwd: string, manifest: Pick<Manifest, 'targe
   return await localBranch(cwd, manifest.target)
 }
 
-/** The local branch of exactly this name. `show-ref --verify` takes a full ref and nothing
- *  else, where `rev-parse` would accept a tag, a commit id, or a spelling like `name~1`. */
+/** The local branch of exactly this name. The branches are listed and compared here, because on
+ *  a disk that ignores letter case git answers a lookup of `T9` with the branch `t9`, and the
+ *  two spellings would then pass for two different targets. */
 export async function localBranch(cwd: string, name: string): Promise<TargetRead> {
   const revision = localBranchRef(name)
-  const found = await git(cwd, ['show-ref', '--verify', '--quiet', revision])
-  if (found === undefined) return { ok: false, name, reason: `target "${name}" is not a local branch of this repository` }
+  const branches = await git(cwd, ['for-each-ref', '--format=%(refname)', 'refs/heads'])
+  const found = branches?.split('\n').includes(revision) ?? false
+  if (!found) return { ok: false, name, reason: `target "${name}" is not a local branch of this repository` }
   return { ok: true, name, revision }
 }
 
