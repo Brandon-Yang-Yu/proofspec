@@ -410,25 +410,9 @@ it('rewrites a mergeable TASK to merged once its branch has landed in its TARGET
 it('keeps a mergeable TASK\'s state word when its branch has not landed', async () => {
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
   await enterTask(repo, 'unlanded-stand', { edit: 'specs/cli.md' })
-  await repo.write('.proofspec/dispatch/unlanded-stand/state', 'mergeable')
-  // Everything a settle would have torn down stands in the fixture, because the promise is
-  // that all of it still stands after the pass: a worktree at the conventional path and a
-  // live session carrying the TASK's name on the dedicated server.
-  await repo.git(['worktree', 'add', join(repo.root, '.proofspec', 'worktrees', 'unlanded-stand'), 'work/unlanded-stand'])
-  const tmux = (args: readonly string[]) => execFileAsync('tmux', ['-L', 'proofspec-test-run', ...args])
-  await tmux(['new-session', '-d', '-s', 'unlanded-stand', 'sleep', '60'])
-  const hasSession = () => tmux(['has-session', '-t', 'unlanded-stand']).then(() => true, () => false)
-  try {
-    const plan = planOf(await schedule({ cwd: repo.root, schedule: fakeActions() }))
 
-    expect(plan.merged).toEqual([])
-    await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'unlanded-stand', 'state'), 'utf8')).resolves.toBe('mergeable')
-    await expect(access(join(repo.root, '.proofspec', 'worktrees', 'unlanded-stand'))).resolves.toBeUndefined()
-    await expect(hasSession()).resolves.toBe(true)
-  } finally {
-    await tmux(['kill-server']).catch(() => {})
-  }
-})
+  await expectPassLeavesStanding(repo, 'unlanded-stand')
+}, 15000)
 
 // Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 // Scenario: A TASK whose branch has landed but whose word is not mergeable keeps its state word exactly as it stands
@@ -563,11 +547,13 @@ it('names in the text answer the branch each settled TASK landed in', async () =
 
   const text = renderText(await schedule({ cwd: repo.root, schedule: fakeActions() }))
 
-  const linesNaming = (task: string) => text.split('\n').filter(line => line.includes(task)).join('\n')
-  expect(linesNaming('alpha')).toContain('release-line')
-  expect(linesNaming('alpha')).not.toContain('main')
-  expect(linesNaming('beta')).toContain('main')
-  expect(linesNaming('beta')).not.toContain('release-line')
+  // Everything said after one TASK's name and before the other's, however the text is laid out.
+  const pieces = text.split(/(alpha|beta)/)
+  const saidOf = (task: string) => pieces.filter((_, index) => pieces[index - 1] === task).join('\n')
+  expect(saidOf('alpha')).toContain('release-line')
+  expect(saidOf('alpha')).not.toContain('main')
+  expect(saidOf('beta')).toContain('main')
+  expect(saidOf('beta')).not.toContain('release-line')
 })
 
 // Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
