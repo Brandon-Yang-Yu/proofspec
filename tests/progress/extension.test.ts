@@ -973,13 +973,14 @@ it('parks the TASK under PROOFSPEC_QUEUE_ROOT even when the session\'s own direc
   await mainCheckout.git(['worktree', 'add', '-b', 'work/a', sessionDir])
   const checkedOut = await readdir(sessionDir)
   process.env.PROOFSPEC_TASK = 'a'
-  const handlers = registerExtension()
 
   // The second queue root is one git cannot lead to from the session's directory, so a park that
   // asked git for the main checkout, rather than reading the variable, misses it.
   for (const queueRoot of [mainCheckout.root, elsewhere.root]) {
     await writeTask(queueRoot, 'a', { manifest: '{}', state: 'building' })
     process.env.PROOFSPEC_QUEUE_ROOT = queueRoot
+    // A session of its own for each: a real one is handed its queue root before it starts.
+    const handlers = registerExtension()
 
     await stopForGood(handlers, replyEndingOn('error'), { cwd: sessionDir })
 

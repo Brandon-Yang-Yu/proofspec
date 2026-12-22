@@ -305,17 +305,18 @@ it('refuses a TASK whose state word is not mergeable, leaving everything standin
 // WHEN the settle runs
 // THEN it refuses as a value naming which condition failed, and the state word, the worktree, and the session stand exactly as they were
 it('refuses a TASK whose branch has not landed in its TARGET_BRANCH, leaving everything standing', async () => {
-  const repo = await makeSettlableTask({ task: 'never-landed', landed: false, word: 'mergeable' })
+  const repo = await makeSettlableTask({ task: 'still-ahead', landed: false, word: 'mergeable' })
 
-  const result = await runSettleTask({ queueRoot: repo.root, task: 'never-landed' })
+  const result = await runSettleTask({ queueRoot: repo.root, task: 'still-ahead' })
 
   if (result.ok) throw new Error('expected a refusal, got a settle')
-  expect(result.reason).toContain('work/never-landed')
+  expect(result.reason).toContain('work/still-ahead')
   expect(result.reason).toContain('main')
-  expect(await stateOf(repo.root, 'never-landed')).toBe('mergeable')
-  expect(await worktreeStands(repo.root, 'never-landed')).toBe(true)
+  expect(result.reason).toMatch(NAMES_THE_LANDING)
+  expect(await stateOf(repo.root, 'still-ahead')).toBe('mergeable')
+  expect(await worktreeStands(repo.root, 'still-ahead')).toBe(true)
   await outlastTheReaper()
-  await expect(hasSession('never-landed')).resolves.toBe(true)
+  await expect(hasSession('still-ahead')).resolves.toBe(true)
 })
 
 // Requirement: settle_task settles a TASK only after re-verifying its landing from git

@@ -187,10 +187,14 @@ it('refuses a blocker still in flight with a different TARGET_BRANCH, whichever 
   await standOnQueue(repo, 'on-base', { word: 'building', manifest: manifestText('on-base', NAMES_NONE) })
   await standOnQueue(repo, 'on-first', { word: 'queued', manifest: manifestText('on-first', NAMES_FIRST) })
   await standOnQueue(repo, 'on-second', { word: 'mergeable', manifest: manifestText('on-second', NAMES_SECOND) })
+  await standOnQueue(repo, 'has-merged', { word: 'merged', manifest: manifestText('has-merged', NAMES_FIRST) })
   const calls = [
     callFor('only-new-names', NAMES_FIRST, ['on-first', 'on-base']),
     callFor('only-blocker-names', NAMES_NONE, ['on-base', 'on-first']),
     callFor('both-name', NAMES_FIRST, ['on-first', 'on-second']),
+    // A blocker that refuses nothing itself does not end the look at the ones after it.
+    callFor('behind-a-merged-one', NAMES_FIRST, ['has-merged', 'on-second']),
+    callFor('behind-an-absent-one', NAMES_FIRST, ['not-on-the-queue', 'on-second']),
   ]
 
   const results = await enqueueEach(repo, calls)
