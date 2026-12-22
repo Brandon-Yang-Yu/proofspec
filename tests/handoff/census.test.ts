@@ -77,6 +77,55 @@ it('answers a rewritten requirement, naming the TASK and its branch', async () =
   })
 })
 
+/** A `specs/cli.md` holding two requirements, so one branch can rewrite each. */
+function twoRequirements(descriptions: { readonly greeting: string; readonly farewell: string }): string {
+  return [
+    '# cli',
+    '',
+    '### Requirement: A greeting is printed',
+    '',
+    descriptions.greeting,
+    '',
+    '### Requirement: A farewell is printed',
+    '',
+    descriptions.farewell,
+    '',
+  ].join('\n')
+}
+
+// Requirement: census_in_flight answers the queue's census for the repo it runs in, writing nothing
+// Scenario: Each TASK is answered relative to its own TARGET_BRANCH
+// GIVEN an in-flight TASK whose `target` names a branch that rewrote one requirement since it left
+//       the BASE_BRANCH, and whose own branch, cut from there, rewrote another
+// WHEN census_in_flight is called
+// THEN it answers the requirement the TASK's own branch rewrote, and not the one its TARGET_BRANCH
+//      had already rewritten
+it('answers a TASK relative to the branch its target names', async () => {
+  const onMain = { greeting: 'The CLI SHALL print a greeting.', farewell: 'The CLI SHALL print a farewell.' }
+  const onTarget = { ...onMain, greeting: 'The CLI SHALL print a warm greeting.' }
+  const onTask = { ...onTarget, farewell: 'The CLI SHALL print a brief farewell.' }
+  const repo = await makeGitRepo({ 'specs/cli.md': twoRequirements(onMain) })
+  await repo.git(['checkout', '-b', 'feature'])
+  await repo.write('specs/cli.md', twoRequirements(onTarget))
+  await repo.git(['commit', '-am', 'feature: rewrite the greeting'])
+  await repo.git(['checkout', '-b', 'work/b'])
+  await repo.write('specs/cli.md', twoRequirements(onTask))
+  await repo.git(['commit', '-am', 'b: rewrite the farewell'])
+  await repo.git(['checkout', 'main'])
+  const manifest = { intentRef: 'specs/cli.md', branch: 'work/b', target: 'feature' }
+  await repo.write('.proofspec/dispatch/b/MANIFEST', JSON.stringify(manifest))
+  await repo.write('.proofspec/dispatch/b/state', 'queued')
+
+  const result = await runCensusInFlight(repo.root)
+
+  if (!result.ok) throw new Error(result.reason)
+  expect(result.census.failures).toEqual([])
+  const answered = result.census.tasks.flatMap(({ task, capabilities }) =>
+    capabilities.flatMap(({ requirements }) => requirements.map(({ requirement }) => ({ task, requirement }))),
+  )
+  expect(answered).toEqual([{ task: 'b', requirement: 'A farewell is printed' }])
+})
+
 // Requirement: census_in_flight answers the queue's census for the repo it runs in, writing nothing
 // Scenario: An empty queue answers no TASK, rather than a refusal
 // GIVEN a repo whose queue directory holds no TASK

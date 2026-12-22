@@ -1,13 +1,14 @@
 // Capability: schedule
 
 import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
 import { access, readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { afterEach, expect, it } from 'vitest'
 import { readRaisedLedger } from '../../src/cli/raised.ts'
-import { schedule, renderAnswer } from '../../src/cli/index.ts'
+import { schedule, renderAnswer, renderText } from '../../src/cli/index.ts'
 import { judgeWith } from '../../src/schedule/index.ts'
 import type { Outcome, RaisedEntry, RelationshipJudgeInput, ScheduleActions, SchedulePlan } from '../../src/cli/index.ts'
 import { cleanupRepos, enterTask, makeGitRepo } from '../cli/support.ts'
@@ -44,6 +45,86 @@ function fakeActions(overrides: Partial<ScheduleActions> = {}): ScheduleActions 
     judge: async () => ({ kind: 'resolved' }),
     notifyHuman: async () => {},
     ...overrides,
+  }
+}
+
+/** Adds a `target` to the MANIFEST `enterTask` wrote, leaving its other fields as they stand. */
+async function nameTarget(repo: GitRepo, task: string, target: string): Promise<void> {
+  const path = `.proofspec/dispatch/${task}/MANIFEST`
+  await repo.write(path, JSON.stringify({ ...JSON.parse(await repo.read(path)), target }))
+}
+
+/** Merges a TASK's branch into `into` alone, leaving the repo on main. */
+async function land(repo: GitRepo, task: string, into: string): Promise<void> {
+  await repo.git(['checkout', into])
+  await repo.git(['merge', `work/${task}`])
+  await repo.git(['checkout', 'main'])
+}
+
+function worktreeOf(repo: GitRepo, task: string): string {
+  return join(repo.root, '.proofspec', 'worktrees', task)
+}
+
+function leaseOf(repo: GitRepo, task: string): string {
+  return join(repo.root, '.proofspec', 'dispatch', task, 'LEASE')
+}
+
+async function standWorktree(repo: GitRepo, task: string): Promise<void> {
+  await repo.git(['worktree', 'add', worktreeOf(repo, task), `work/${task}`])
+}
+
+/** Two mergeable TASKs, each landed in one branch only: `alpha` in the `release-line` its target
+ *  names, `beta`, which names no target, in main. */
+async function twoLandings(): Promise<GitRepo> {
+  const repo = await makeGitRepo({ 'specs/a.md': '# a\n', 'specs/b.md': '# b\n', 'specs/c.md': '# c\n' })
+  await repo.git(['branch', 'release-line'])
+  await enterTask(repo, 'alpha', { edit: 'specs/a.md' })
+  await enterTask(repo, 'beta', { edit: 'specs/b.md' })
+  await nameTarget(repo, 'alpha', 'release-line')
+  await land(repo, 'alpha', 'release-line')
+  await land(repo, 'beta', 'main')
+  await repo.write('.proofspec/dispatch/alpha/state', 'mergeable')
+  await repo.write('.proofspec/dispatch/beta/state', 'mergeable')
+  return repo
+}
+
+/** A queued TASK `alpha` whose target, `release-line`, was deleted. The tag sits on the TASK's
+ *  own work, so a pass that took it for the branch would find a target that exists and that
+ *  already holds the TASK's branch. */
+async function repoWithMissingTarget(options: { readonly tagged: boolean }): Promise<GitRepo> {
+  const repo = await makeGitRepo({ 'specs/a.md': '# a\n', 'specs/b.md': '# b\n' })
+  await repo.git(['branch', 'release-line'])
+  await enterTask(repo, 'alpha', { edit: 'specs/a.md' })
+  await nameTarget(repo, 'alpha', 'release-line')
+  await repo.git(['branch', '-D', 'release-line'])
+  if (options.tagged) await repo.git(['tag', '--no-sign', 'release-line', 'work/alpha'])
+  return repo
+}
+
+/** Marks the TASK mergeable, stands its worktree and a live session, runs one pass, and checks
+ *  that all of it still stands. The tmux server is this call's own, because other test files
+ *  kill the shared one while they run. */
+async function expectPassLeavesStanding(repo: GitRepo, task: string): Promise<void> {
+  await repo.write(`.proofspec/dispatch/${task}/state`, 'mergeable')
+  await standWorktree(repo, task)
+  const sharedSocket = process.env.PROOFSPEC_TMUX_SOCKET
+  const socket = `proofspec-test-${randomUUID()}`
+  process.env.PROOFSPEC_TMUX_SOCKET = socket
+  const tmux = (args: readonly string[]) => execFileAsync('tmux', ['-L', socket, ...args])
+  try {
+    await tmux(['new-session', '-d', '-s', task, 'sleep', '60'])
+
+    const plan = planOf(await schedule({ cwd: repo.root, schedule: fakeActions() }))
+
+    expect(plan.merged).toEqual([])
+    await expect(readFile(join(repo.root, '.proofspec', 'dispatch', task, 'state'), 'utf8')).resolves.toBe('mergeable')
+    await expect(access(worktreeOf(repo, task))).resolves.toBeUndefined()
+    // The reaper kills two seconds after a teardown, so a session seen sooner proves nothing.
+    await new Promise(resolve => setTimeout(resolve, 3000))
+    await expect(tmux(['has-session', '-t', task])).resolves.toBeDefined()
+  } finally {
+    process.env.PROOFSPEC_TMUX_SOCKET = sharedSocket
+    await tmux(['kill-server']).catch(() => {})
   }
 }
 
@@ -100,6 +181,128 @@ it('starts exactly one session when two passes race at the same instant', async 
 
   expect(actions.startedSessions).toEqual(['a'])
   expect([...planOf(first).started, ...planOf(second).started]).toEqual(['a'])
+})
+
+// Requirement: Dispatching a ready TASK starts exactly one executor session
+// Scenario: A queued TASK whose `target` names a branch that does not exist is not started
+// GIVEN a queued TASK nothing holds, whose `target` names a branch that has been deleted, once with
+//       no tag of that name and once with one
+// WHEN a scheduling pass runs
+// THEN no session starts for it, no LEASE stands for it, and its state word still reads queued
+it('does not start a TASK whose target branch does not exist, tag or no tag', async () => {
+  for (const tagged of [false, true]) {
+    const repo = await repoWithMissingTarget({ tagged })
+    const actions = fakeActions()
+
+    const plan = planOf(await schedule({ cwd: repo.root, schedule: actions }))
+
+    expect(plan.started).toEqual([])
+    expect(actions.startedSessions).toEqual([])
+    await expect(access(leaseOf(repo, 'alpha'))).rejects.toThrow()
+    await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'alpha', 'state'), 'utf8')).resolves.toBe('queued')
+  }
+})
+
+// Requirement: Dispatching a ready TASK starts exactly one executor session
+// Scenario: The pass's text answer names a TASK waiting on a missing target branch, and the branch
+// GIVEN a queue whose only TASK is queued and names in its `target` a branch that does not exist
+// WHEN a scheduling pass runs and its answer is read as text
+// THEN the text names that TASK and the missing branch
+it('names in the text answer a TASK waiting on a missing target branch, and the branch', async () => {
+  const repo = await repoWithMissingTarget({ tagged: false })
+
+  const text = renderText(await schedule({ cwd: repo.root, schedule: fakeActions() }))
+
+  expect(text).toContain('alpha')
+  expect(text).toContain('release-line')
+})
+
+// Requirement: Dispatching a ready TASK starts exactly one executor session
+// Scenario: The pass's text answer names a held TASK whose target branch is missing, and the branch
+// GIVEN a queued TASK whose `target` names a branch that does not exist, and whose `blocked` names a
+//       TASK still in flight
+// WHEN a scheduling pass runs and its answer is read as text
+// THEN the text names the held TASK and the missing branch
+it('names in the text answer a held TASK whose target branch is missing, and the branch', async () => {
+  const repo = await makeGitRepo({ 'specs/a.md': '# a\n', 'specs/b.md': '# b\n' })
+  await enterTask(repo, 'beta', { edit: 'specs/b.md' })
+  await repo.write('.proofspec/dispatch/beta/state', 'building')
+  await enterTask(repo, 'alpha', { edit: 'specs/a.md', blocked: [{ task: 'beta', reason: 'order' }] })
+  await nameTarget(repo, 'alpha', 'release-line')
+
+  const text = renderText(await schedule({ cwd: repo.root, schedule: fakeActions() }))
+
+  expect(text).toContain('alpha')
+  expect(text).toContain('release-line')
+})
+
+// Requirement: Dispatching a ready TASK starts exactly one executor session
+// Scenario: A TASK waiting on a missing target branch does not stop another ready TASK from being dispatched
+// GIVEN a queued TASK whose `target` names a branch that does not exist, and another TASK ready to
+//       build
+// WHEN a scheduling pass runs
+// THEN the other TASK's session starts exactly once and a LEASE stands for it, while none starts
+//      for the first
+it('dispatches another ready TASK while one waits on a missing target branch', async () => {
+  const repo = await repoWithMissingTarget({ tagged: false })
+  await enterTask(repo, 'beta', { edit: 'specs/b.md' })
+  const actions = fakeActions()
+
+  await schedule({ cwd: repo.root, schedule: actions })
+
+  expect(actions.startedSessions).toEqual(['beta'])
+  await expect(access(leaseOf(repo, 'beta'))).resolves.toBeUndefined()
+})
+
+// Requirement: Dispatching a ready TASK starts exactly one executor session
+// Scenario: A later pass starts the TASK once its target branch is back
+// GIVEN a queued TASK an earlier pass did not start because the branch its `target` names did not
+//       exist, and that branch now exists again
+// WHEN another scheduling pass runs
+// THEN the TASK's session starts exactly once, and a LEASE now stands for it
+it('starts a waiting TASK on a later pass once its target branch is back', async () => {
+  const repo = await repoWithMissingTarget({ tagged: false })
+  const actions = fakeActions()
+  await schedule({ cwd: repo.root, schedule: actions })
+  expect(actions.startedSessions).toEqual([])
+  await repo.git(['branch', 'release-line', 'main'])
+
+  await schedule({ cwd: repo.root, schedule: actions })
+
+  expect(actions.startedSessions).toEqual(['alpha'])
+  await expect(access(leaseOf(repo, 'alpha'))).resolves.toBeUndefined()
+})
+
+// Requirement: Dispatching a ready TASK starts exactly one executor session
+// Scenario: A pass whose only queued TASK waits on a missing target branch runs with no startSession action given
+// GIVEN a queue whose only TASK is queued and names in its `target` a branch that does not exist
+// WHEN a scheduling pass runs with no startSession action given
+// THEN the pass answers what it did rather than reporting it cannot run, because that TASK is not
+//      ready
+it('runs with no startSession action when the only queued TASK waits on a missing target branch', async () => {
+  const repo = await repoWithMissingTarget({ tagged: false })
+
+  const outcome = await schedule({ cwd: repo.root })
+
+  expect(outcome.kind).toBe('scheduled')
+})
+
+// Requirement: Dispatching a ready TASK starts exactly one executor session
+// Scenario: A queued TASK that names no `target` is started even when no branch has the BASE_BRANCH's name
+// GIVEN a queued TASK nothing holds that names no `target`, in a repo where no branch has the
+//       BASE_BRANCH's name
+// WHEN a scheduling pass runs
+// THEN the TASK's session starts exactly once, and a LEASE now stands for it
+it('starts a TASK with no target even when no branch has the BASE_BRANCH\'s name', async () => {
+  const repo = await makeGitRepo({ 'specs/a.md': '# a\n' })
+  await enterTask(repo, 'alpha', { edit: 'specs/a.md' })
+  await repo.git(['branch', '-m', 'main', 'renamed-away'])
+  const actions = fakeActions()
+
+  await schedule({ cwd: repo.root, schedule: actions })
+
+  expect(actions.startedSessions).toEqual(['alpha'])
+  await expect(access(leaseOf(repo, 'alpha'))).resolves.toBeUndefined()
 })
 
 // Requirement: A stale LEASE is told apart from a live one by elapsed time, not by probing a process
@@ -179,12 +382,12 @@ it('dispatches a TASK once the TASK it was held on has merged', async () => {
   expect(plan.started).toEqual(['b'])
 })
 
-// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
-// Scenario: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
-// GIVEN a TASK whose state word is mergeable, whose branch has already landed in the BASE_BRANCH
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
+// Scenario: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
+// GIVEN a TASK whose state word is mergeable, whose branch has already landed in its TARGET_BRANCH
 // WHEN a scheduling pass runs
 // THEN the TASK's state word is rewritten to merged
-it('rewrites a mergeable TASK to merged once its branch has landed in the BASE_BRANCH', async () => {
+it('rewrites a mergeable TASK to merged once its branch has landed in its TARGET_BRANCH', async () => {
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
   await enterTask(repo, 'a', { edit: 'specs/cli.md' })
   await repo.git(['merge', 'work/a'])
@@ -192,16 +395,16 @@ it('rewrites a mergeable TASK to merged once its branch has landed in the BASE_B
 
   const outcome = await schedule({ cwd: repo.root, schedule: fakeActions() })
 
-  expect(planOf(outcome).merged).toEqual(['a'])
+  expect(planOf(outcome).merged).toEqual([{ task: 'a', landedIn: 'main' }])
   expect(planOf(outcome).pruned).toEqual(['a'])
   expect(renderAnswer(outcome)).toContain('merged a')
   const remaining = await readdir(join(repo.root, '.proofspec', 'dispatch'))
   expect(remaining).not.toContain('a')
 })
 
-// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
-// Scenario: A mergeable TASK whose branch has not landed in the BASE_BRANCH keeps its state word exactly as it stands
-// GIVEN a TASK whose state word is mergeable, whose branch has not landed in the BASE_BRANCH
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
+// Scenario: A mergeable TASK whose branch has not landed in its TARGET_BRANCH keeps its state word exactly as it stands
+// GIVEN a TASK whose state word is mergeable, whose branch has not landed in its TARGET_BRANCH
 // WHEN a scheduling pass runs
 // THEN its state word, worktree, and session all stand exactly as they were
 it('keeps a mergeable TASK\'s state word when its branch has not landed', async () => {
@@ -227,9 +430,9 @@ it('keeps a mergeable TASK\'s state word when its branch has not landed', async 
   }
 })
 
-// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 // Scenario: A TASK whose branch has landed but whose word is not mergeable keeps its state word exactly as it stands
-// GIVEN a TASK whose branch has landed in the BASE_BRANCH, whose state word is building — the executor\'s
+// GIVEN a TASK whose branch has landed in its TARGET_BRANCH, whose state word is building — the executor\'s
 //      own word for a session still live
 // WHEN a scheduling pass runs
 // THEN the TASK's state file still reads building — a landed branch alone never settles a TASK
@@ -245,9 +448,9 @@ it('keeps a landed TASK\'s state word when it is not mergeable', async () => {
   await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'a', 'state'), 'utf8')).resolves.toBe('building')
 })
 
-// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 // Scenario: The pass's settle kills the TASK's session through the reaper, so the pass has already answered when the kill lands
-// GIVEN a mergeable TASK whose branch has landed in the BASE_BRANCH, with a live tmux session carrying its name on the dedicated server
+// GIVEN a mergeable TASK whose branch has landed in its TARGET_BRANCH, with a live tmux session carrying its name on the dedicated server
 // WHEN a scheduling pass runs and answers
 // THEN the session is still live at the moment the pass answers, and is gone within a few seconds after
 // The task name is unique in this suite because the reaper kills by that name: a shared name
@@ -264,7 +467,7 @@ it('kills the settled TASK\'s session through the reaper, after the pass has ans
   try {
     const plan = planOf(await schedule({ cwd: repo.root, schedule: fakeActions() }))
 
-    expect(plan.merged).toEqual(['pass-reaped'])
+    expect(plan.merged).toEqual([{ task: 'pass-reaped', landedIn: 'main' }])
     await expect(hasSession()).resolves.toBe(true)
     const deadline = Date.now() + 5000
     while (Date.now() < deadline && (await hasSession())) {
@@ -276,12 +479,12 @@ it('kills the settled TASK\'s session through the reaper, after the pass has ans
   }
 }, 10000)
 
-// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 // Scenario: The landed check is made fresh from git on each pass, never from bookkeeping
-// GIVEN a TASK whose state word is mergeable, whose branch has not yet landed in the BASE_BRANCH
+// GIVEN a TASK whose state word is mergeable, whose branch has not yet landed in its TARGET_BRANCH
 // WHEN the branch lands and another pass runs
 // THEN the TASK is settled by that pass, because no earlier answer was kept
-it('checks the landed-in-BASE_BRANCH question fresh from git on each pass', async () => {
+it('checks the landed-in-TARGET_BRANCH question fresh from git on each pass', async () => {
   const repo = await makeGitRepo({ 'specs/cli.md': '# cli\n' })
   await enterTask(repo, 'a', { edit: 'specs/cli.md' })
   await repo.write('.proofspec/dispatch/a/state', 'mergeable')
@@ -294,14 +497,14 @@ it('checks the landed-in-BASE_BRANCH question fresh from git on each pass', asyn
   await repo.git(['merge', 'work/a'])
   const after = planOf(await schedule({ cwd: repo.root, schedule: actions }))
 
-  expect(after.merged).toEqual(['a'])
+  expect(after.merged).toEqual([{ task: 'a', landedIn: 'main' }])
   const remaining = await readdir(join(repo.root, '.proofspec', 'dispatch'))
   expect(remaining).not.toContain('a')
 })
 
-// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 // Scenario: A TASK held on a mergeable TASK whose branch has landed is dispatched by the same pass that settles it
-// GIVEN a TASK whose `blocked` names another TASK whose state word is mergeable and whose branch has landed in the BASE_BRANCH
+// GIVEN a TASK whose `blocked` names another TASK whose state word is mergeable and whose branch has landed in its TARGET_BRANCH
 // WHEN a scheduling pass runs
 // THEN the pass settles the held-on TASK, and dispatches the held TASK in that same pass — the
 //      hold never outlives the state word it reads
@@ -316,12 +519,131 @@ it('dispatches a TASK held on a mergeable TASK whose branch has landed, in the s
 
   const plan = planOf(await schedule({ cwd: repo.root, schedule: actions }))
 
-  expect(plan.merged).toEqual(['a'])
+  expect(plan.merged).toEqual([{ task: 'a', landedIn: 'main' }])
   expect(plan.started).toEqual(['b'])
   // b's `blocked` still names a, so a's entry survives this pass to answer for the hold — and its
   // state word is the one this pass wrote, not the one it found.
   await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'a', 'state'), 'utf8')).resolves.toBe('merged')
 })
+
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
+// Scenario: One pass settles two TASKs that landed in two different branches
+// GIVEN a mergeable TASK whose `target` names a branch other than the BASE_BRANCH and whose branch
+//       has landed only there, and a mergeable TASK that names no `target` and whose branch has
+//       landed only in the BASE_BRANCH, each with a worktree standing at its conventional path
+// WHEN one scheduling pass runs
+// THEN both TASKs are settled: each state word is rewritten to merged and each worktree is gone
+it('settles two TASKs that landed in two different branches in one pass', async () => {
+  const repo = await twoLandings()
+  // An in-flight TASK naming both keeps their entries off the pruner, so the state words the
+  // settle wrote can still be read from the queue.
+  await enterTask(repo, 'keeper', { edit: 'specs/c.md', blocked: [{ task: 'alpha', reason: 'order' }, { task: 'beta', reason: 'order' }] })
+  await repo.write('.proofspec/dispatch/keeper/state', 'building')
+  await standWorktree(repo, 'alpha')
+  await standWorktree(repo, 'beta')
+
+  const plan = planOf(await schedule({ cwd: repo.root, schedule: fakeActions() }))
+
+  expect(plan.merged.map(one => one.task).sort()).toEqual(['alpha', 'beta'])
+  for (const task of ['alpha', 'beta']) {
+    await expect(readFile(join(repo.root, '.proofspec', 'dispatch', task, 'state'), 'utf8')).resolves.toBe('merged')
+    await expect(access(worktreeOf(repo, task))).rejects.toThrow()
+  }
+})
+
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
+// Scenario: The pass's text answer names, for each TASK it settled, the branch that TASK landed in
+// GIVEN a mergeable TASK landed in the branch its `target` names, and a mergeable TASK that names
+//       no `target` landed in the BASE_BRANCH
+// WHEN one scheduling pass runs and its answer is read as text
+// THEN the text names the first TASK with its target branch and the second TASK with the
+//      BASE_BRANCH
+it('names in the text answer the branch each settled TASK landed in', async () => {
+  const repo = await twoLandings()
+
+  const text = renderText(await schedule({ cwd: repo.root, schedule: fakeActions() }))
+
+  const linesNaming = (task: string) => text.split('\n').filter(line => line.includes(task)).join('\n')
+  expect(linesNaming('alpha')).toContain('release-line')
+  expect(linesNaming('alpha')).not.toContain('main')
+  expect(linesNaming('beta')).toContain('main')
+  expect(linesNaming('beta')).not.toContain('release-line')
+})
+
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
+// Scenario: A mergeable TASK that landed in the BASE_BRANCH but not in the branch its `target` names is not settled
+// GIVEN a mergeable TASK whose `target` names a branch other than the BASE_BRANCH, whose branch has
+//       landed in the BASE_BRANCH alone, with a worktree standing and a session live
+// WHEN a scheduling pass runs
+// THEN the pass does not name it as settled, and its state word, worktree, and session all stand
+//      exactly as they were
+it('does not settle a TASK that landed in the BASE_BRANCH but not in its target', async () => {
+  const repo = await makeGitRepo({ 'specs/a.md': '# a\n' })
+  await repo.git(['branch', 'release-line'])
+  await enterTask(repo, 'alpha', { edit: 'specs/a.md' })
+  await nameTarget(repo, 'alpha', 'release-line')
+  await land(repo, 'alpha', 'main')
+
+  await expectPassLeavesStanding(repo, 'alpha')
+}, 15000)
+
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
+// Scenario: A mergeable TASK that names no `target` is not settled by landing in another branch
+// GIVEN a mergeable TASK that names no `target`, whose branch has landed in a branch another TASK's
+//       `target` names and not in the BASE_BRANCH, with a worktree standing
+// WHEN a scheduling pass runs
+// THEN the pass does not name it as settled, and its state word and worktree stand exactly as they
+//      were
+it('does not settle a TASK with no target that landed only in another TASK\'s target', async () => {
+  const repo = await makeGitRepo({ 'specs/a.md': '# a\n', 'specs/b.md': '# b\n' })
+  await repo.git(['branch', 'release-line'])
+  await enterTask(repo, 'alpha', { edit: 'specs/a.md' })
+  await nameTarget(repo, 'alpha', 'release-line')
+  await enterTask(repo, 'beta', { edit: 'specs/b.md' })
+  await land(repo, 'beta', 'release-line')
+  await repo.write('.proofspec/dispatch/beta/state', 'mergeable')
+  await standWorktree(repo, 'beta')
+
+  const plan = planOf(await schedule({ cwd: repo.root, schedule: fakeActions() }))
+
+  expect(plan.merged).toEqual([])
+  await expect(readFile(join(repo.root, '.proofspec', 'dispatch', 'beta', 'state'), 'utf8')).resolves.toBe('mergeable')
+  await expect(access(worktreeOf(repo, 'beta'))).resolves.toBeUndefined()
+})
+
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
+// Scenario: A mergeable TASK whose TARGET_BRANCH does not exist is not settled
+// GIVEN a mergeable TASK whose branch has landed in the BASE_BRANCH and whose `target` names a
+//       branch that has been deleted, once with no tag of that name and once with one, with a
+//       worktree standing and a session live
+// WHEN a scheduling pass runs
+// THEN the pass does not name it as settled, and its state word, worktree, and session all stand
+//      exactly as they were
+it('does not settle a TASK whose target branch does not exist, tag or no tag', async () => {
+  for (const tagged of [false, true]) {
+    const repo = await repoWithMissingTarget({ tagged })
+    await land(repo, 'alpha', 'main')
+
+    await expectPassLeavesStanding(repo, 'alpha')
+  }
+}, 30000)
+
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
+// Scenario: A mergeable TASK that names no `target` is not settled when the BASE_BRANCH does not exist
+// GIVEN a settings file whose baseBranch names a branch the repository does not have, and a mergeable
+//       TASK that names no `target`, whose branch has landed in the branch named main, with a worktree
+//       standing and a session live
+// WHEN a scheduling pass runs
+// THEN the pass does not name it as settled, and its state word, worktree, and session all stand
+//      exactly as they were
+it('does not settle a TASK with no target when the BASE_BRANCH does not exist', async () => {
+  const repo = await makeGitRepo({ 'specs/a.md': '# a\n' })
+  await repo.write('.proofspec/config.json', JSON.stringify({ baseBranch: 'no-such-base' }))
+  await enterTask(repo, 'alpha', { edit: 'specs/a.md' })
+  await land(repo, 'alpha', 'main')
+
+  await expectPassLeavesStanding(repo, 'alpha')
+}, 15000)
 
 // Requirement: A merged TASK's queue entry is pruned once nothing still names it
 // Scenario: A merged TASK nothing still names is pruned from the queue directory

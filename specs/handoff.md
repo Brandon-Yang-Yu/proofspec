@@ -62,9 +62,13 @@ interprets nothing.
 <!-- scenarios: generated -->
 - "A call whose blocked is an empty list is refused, naming why, and writes nothing" → tests/handoff/extension.test.ts
 - "A call with a blocked list maps to a MANIFEST whose blocked is exactly that list, entry for entry" → tests/handoff/extension.test.ts
+- "A call with a target maps to a MANIFEST whose target is exactly that name" → tests/handoff/extension.test.ts
 - "A call with no blocked maps to a MANIFEST carrying no blocked field at all" → tests/handoff/extension.test.ts
+- "A call with no target maps to a MANIFEST carrying no target field at all" → tests/handoff/extension.test.ts
+- "A target naming the BASE_BRANCH is written like any other" → tests/handoff/extension.test.ts
 - "An empty blocked list is refused before the queue is consulted, even for a name already in the queue" → tests/handoff/extension.test.ts
 - "The enqueue_task tool declares blocked as an optional list of entries, each a task and a reason" → tests/handoff/extension.test.ts
+- "The enqueue_task tool declares target as an optional name" → tests/handoff/extension.test.ts
 <!-- /scenarios -->
 
 ### Requirement: enqueue_task refuses a target it cannot build on, and a blocker with a different TARGET_BRANCH
@@ -98,6 +102,21 @@ the two differ, the waiting TASK would start on a branch that lacks the work it 
 for. To get that order, a person first brings one branch into the other, and then queues
 the TASK. When the blocker's MANIFEST or the BASE_BRANCH's name cannot be read, nobody can
 tell whether the two differ, so the TASK is refused rather than queued on a guess.
+
+<!-- scenarios: generated -->
+- "A blocker on the queue whose MANIFEST cannot be read is refused, naming the blocker" → tests/handoff/enqueue-target.test.ts
+- "A blocker still in flight with a different TARGET_BRANCH is refused, whichever of the two TASKs names a target" → tests/handoff/enqueue-target.test.ts
+- "A blocker that has merged is not refused for its target" → tests/handoff/enqueue-target.test.ts
+- "A blocker the queue does not hold is not refused for its target" → tests/handoff/enqueue-target.test.ts
+- "A blocker with the same TARGET_BRANCH is not refused, however each TASK came by it" → tests/handoff/enqueue-target.test.ts
+- "A settings file that cannot be read is refused, naming the file, when only one of the two TASKs names a target" → tests/handoff/enqueue-target.test.ts
+- "A settings file that cannot be read refuses no call that does not need the BASE_BRANCH's name" → tests/handoff/enqueue-target.test.ts
+- "A target naming a commit id is refused" → tests/handoff/enqueue-target.test.ts
+- "A target naming a tag is refused" → tests/handoff/enqueue-target.test.ts
+- "A target no local branch has the name of is refused, naming why" → tests/handoff/enqueue-target.test.ts
+- "A target that is the TASK's own branch is refused" → tests/handoff/enqueue-target.test.ts
+- "Each of these refusals comes before the queue is asked to take the TASK" → tests/handoff/enqueue-target.test.ts
+<!-- /scenarios -->
 
 ### Requirement: enqueue_task answers enqueue()'s own result faithfully, without throwing
 
@@ -153,6 +172,7 @@ it can read and relay to the human, not an exception it has to catch.
 - "A queue entry naming a branch that does not exist is a named problem, not a thrown error" → tests/handoff/census.test.ts
 - "An empty queue answers no TASK, rather than a refusal" → tests/handoff/census.test.ts
 - "An in-flight TASK's rewritten requirement is answered, naming the TASK and its branch" → tests/handoff/census.test.ts
+- "Each TASK is answered relative to its own TARGET_BRANCH" → tests/handoff/census.test.ts
 - "Nothing on disk is created, changed, or removed" → tests/handoff/census.test.ts
 <!-- /scenarios -->
 
@@ -201,4 +221,5 @@ merge commit on `main`.
 - "A refusal to enqueue never triggers a scheduling pass" → tests/handoff/extension.test.ts
 - "A successful enqueue immediately triggers a scheduling pass" → tests/handoff/extension.test.ts
 - "An enqueue refused for an empty blocked list never triggers a scheduling pass" → tests/handoff/extension.test.ts
+- "An enqueue refused for its target or for a blocker never triggers a scheduling pass" → tests/handoff/extension.test.ts
 <!-- /scenarios -->

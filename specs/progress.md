@@ -174,9 +174,14 @@ as the pass has started, before the pass has done anything. A pass that starts a
 fails must leave its reason where someone can read it without attaching to anything.
 
 <!-- scenarios: generated -->
-- "A settle for a TASK whose branch has not landed in the BASE_BRANCH is refused, naming the branch, and the state, the worktree, and the session stand exactly as they were" → tests/progress/settle.test.ts
+- "A settle for a TASK that landed in the BASE_BRANCH but not in the branch its `target` names is refused" → tests/progress/settle.test.ts
+- "A settle for a TASK that names no `target` and landed only in another branch is refused" → tests/progress/settle.test.ts
+- "A settle for a TASK that names no `target` is refused when the BASE_BRANCH does not exist, naming that branch" → tests/progress/settle.test.ts
+- "A settle for a TASK whose TARGET_BRANCH does not exist is refused, naming that branch" → tests/progress/settle.test.ts
+- "A settle for a TASK whose branch has not landed in its TARGET_BRANCH is refused, naming the branch, and the state, the worktree, and the session stand exactly as they were" → tests/progress/settle.test.ts
 - "A settle for a TASK whose state word is not mergeable is refused, naming the word, and the state, the worktree, and the session stand exactly as they were" → tests/progress/settle.test.ts
-- "A settle for a mergeable TASK whose branch has landed in the BASE_BRANCH rewrites the state to merged and removes the TASK's worktree" → tests/progress/settle.test.ts
+- "A settle for a mergeable TASK that landed only in the branch its `target` names is performed" → tests/progress/settle.test.ts
+- "A settle for a mergeable TASK whose branch has landed in its TARGET_BRANCH rewrites the state to merged and removes the TASK's worktree" → tests/progress/settle.test.ts
 - "A settle never prunes the TASK's queue entry" → tests/progress/settle.test.ts
 - "A settle starts the scheduling pass with its working folder at the queue root" → tests/progress/settle.test.ts
 - "A settle whose own current folder is removed right after the pass starts still starts the pass with its working folder set to the queue root, and the pass survives that removal" → tests/progress/settle.test.ts

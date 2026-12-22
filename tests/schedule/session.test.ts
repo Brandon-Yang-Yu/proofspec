@@ -210,7 +210,7 @@ it('stands a session even when the kill before it finds no stale session, that f
   }
 }, 15000)
 
-// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 // Scenario: The settled TASK's worktree is removed from its conventional path, freeing its branch for a later dispatch
 // GIVEN a TASK with a worktree standing at its conventional path
 // WHEN the settled TASK's teardown runs
@@ -232,7 +232,7 @@ it('removes the settled TASK\'s worktree and frees its branch for a later dispat
   await repo.git(['worktree', 'add', join(repo.root, '.proofspec', 'worktrees', 'a'), 'work/a'])
 })
 
-// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in the BASE_BRANCH
+// Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 // Scenario: The settled TASK's tmux session is killed on the dedicated server
 // GIVEN a TASK the queue has settled, and a tmux session still carrying its name
 // WHEN the settled TASK's teardown runs

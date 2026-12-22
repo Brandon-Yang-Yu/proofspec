@@ -14,6 +14,7 @@ import type {
 } from '../../src/cli/index.ts'
 import { REVIEW_PROTOCOL, requirementKey } from '../../src/review/index.ts'
 import { CAPABILITY, cleanupRepos, makeGitRepo, makeRepo, REQUIREMENT, sharedTestFile, specFile, testFile, TEST_PATH } from './support.ts'
+import type { GitRepo } from './support.ts'
 
 afterEach(cleanupRepos)
 
@@ -80,6 +81,116 @@ async function passFirst(cwd: string, proves: number): Promise<Outcome> {
     cwd,
     review: { key: scenario?.key ?? '', verdict: 'ok', proves, note: undefined, by: 'a reviewer' },
   })
+}
+
+/** One piece of committed work in the TARGET_BRANCH fixtures, each a PROOF of its own requirement. */
+type Work = 'later work' | 'own work' | 'target work after the cut' | 'target work before the cut' | 'unpublished work'
+
+const ALL_WORK: readonly Work[] = [
+  'later work',
+  'own work',
+  'target work after the cut',
+  'target work before the cut',
+  'unpublished work',
+]
+
+/** The branch the fixtures' TASKs name as their `target`. */
+const TARGET = 'release'
+
+function workPath(work: Work): string {
+  return `tests/${work.replaceAll(' ', '-')}.test.ts`
+}
+
+function workFile(work: Work): string {
+  return testFile([`The ${work} holds`], { requirement: work })
+}
+
+/** Rewrites one PROOF on a branch and commits it, answering the commit. Leaves the branch checked out. */
+async function commitWork(repo: GitRepo, options: { readonly on: string; readonly work: Work }): Promise<string> {
+  await repo.git(['checkout', options.on])
+  await repo.write(workPath(options.work), workFile(options.work).replace('expect(true).toBe(true)', 'expect(1 + 1).toBe(2)'))
+  // Only the tests are added: the queue stands untracked in the same checkout.
+  await repo.git(['add', 'tests'])
+  await repo.git(['commit', '-m', options.work])
+  return repo.git(['rev-parse', 'HEAD'])
+}
+
+type TargetRepo = {
+  readonly repo: GitRepo
+  /** Where main stands: the branch point a fallback to the BASE_BRANCH would measure from. */
+  readonly main: string
+  /** Where the target stands, one piece of work ahead of main. */
+  readonly target: string
+}
+
+/**
+ * A repo whose target branch holds work main does not, so an answer measured from main names
+ * that work and one measured from the target does not.
+ */
+async function makeTargetRepo(): Promise<TargetRepo> {
+  const repo = await makeGitRepo({
+    ...inSync(),
+    ...Object.fromEntries(ALL_WORK.map(work => [workPath(work), workFile(work)])),
+  })
+  const main = await repo.git(['rev-parse', 'main'])
+  await repo.git(['branch', TARGET])
+  const target = await commitWork(repo, { on: TARGET, work: 'target work before the cut' })
+  return { repo, main, target }
+}
+
+/** The same repo with a branch cut from the target that has committed work of its own, checked out. */
+async function makeTaskBranch(branch: string): Promise<TargetRepo> {
+  const fixture = await makeTargetRepo()
+  await fixture.repo.git(['branch', branch, TARGET])
+  await commitWork(fixture.repo, { on: branch, work: 'own work' })
+  return fixture
+}
+
+/** Writes a queue entry in the main checkout. A `target` of `undefined` is left out of the MANIFEST. */
+async function queueEntry(
+  repo: GitRepo,
+  entry: { readonly task: string; readonly branch: string; readonly target: string | undefined },
+): Promise<void> {
+  const manifest = { intentRef: 'docs/x.md', branch: entry.branch, target: entry.target }
+  await repo.write(`.proofspec/dispatch/${entry.task}/MANIFEST`, JSON.stringify(manifest))
+  await repo.write(`.proofspec/dispatch/${entry.task}/state`, 'queued')
+}
+
+/** Checks a branch out in a worktree named under `.proofspec/worktrees`, freeing the main checkout first. */
+async function addWorktree(repo: GitRepo, options: { readonly name: string; readonly branch: string }): Promise<string> {
+  const path = join(repo.root, '.proofspec', 'worktrees', options.name)
+  await repo.git(['checkout', 'main'])
+  await repo.git(['worktree', 'add', path, options.branch])
+  return path
+}
+
+/** Records where a branch was last published, and has the branch track it as a clone would. */
+async function publishAt(repo: GitRepo, options: { readonly branch: string; readonly commit: string }): Promise<void> {
+  await repo.git(['update-ref', `refs/remotes/origin/${options.branch}`, options.commit])
+  await repo.git(['config', 'remote.origin.fetch', '+refs/heads/*:refs/remotes/origin/*'])
+  await repo.git(['config', `branch.${options.branch}.remote`, 'origin'])
+  await repo.git(['config', `branch.${options.branch}.merge`, `refs/heads/${options.branch}`])
+}
+
+/** What a run measured from, and the requirements it reached by name. */
+function measured(outcome: Outcome): { readonly base: string; readonly reached: readonly string[] } {
+  const summary = summaryOf(outcome)
+  return { base: summary.base, reached: summary.requirements.map(one => one.requirement) }
+}
+
+/**
+ * Holds a run with no revision named to the cannot-run code, which carries no answer at all, and
+ * gives its reason. The same run with a revision named has to answer first, so a repo that
+ * could not be read for some other cause does not pass for one whose base could not be settled.
+ */
+async function refusalIn(cwd: string): Promise<string> {
+  expect((await touched({ cwd, since: 'HEAD' })).kind).toBe('touched')
+
+  const outcome = await touched({ cwd })
+  expect(outcome.kind).toBe('cannot-run')
+  expect(exitCodeOf(outcome)).toBe(2)
+  if (outcome.kind !== 'cannot-run') throw new Error(`expected cannot-run, got ${outcome.kind}`)
+  return outcome.reason
 }
 
 // Requirement: A command says which scenarios a change touched
@@ -204,7 +315,7 @@ it('reports cannot-run for an address no touched requirement carries', async () 
 
 // Requirement: A command says which scenarios a change touched
 // Scenario: A change committed since the branch left the BASE_BRANCH is counted
-// GIVEN a branch that has committed a change to a PROOF since it left the BASE_BRANCH
+// GIVEN a branch no queue entry names that has committed a change to a PROOF since it left the BASE_BRANCH
 // WHEN the touched command runs
 // THEN its requirement counts the scenario among those reached, because the question is what
 //      this branch touched rather than what is uncommitted
@@ -750,6 +861,244 @@ it('orders the work list by capability and then by requirement', async () => {
     ['alpha', 'Z second alpha promise'],
     ['zeta', 'A zeta promise'],
   ])
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: On a TASK's branch the change is measured from where it left the TASK's TARGET_BRANCH
+// GIVEN a queue entry in the main checkout whose `target` names a branch with work the BASE_BRANCH
+//       does not hold, and the TASK's own worktree, whose branch was cut from that target and has
+//       committed a change to another PROOF, with the target having gained more work since
+// WHEN the touched command runs in that worktree with no `--since`
+// THEN the TASK's own change is counted, and no work of its TARGET_BRANCH is, neither what it held
+//      before the cut nor what it gained after
+it("measures a TASK's branch from where it left its target", async () => {
+  const { repo, target } = await makeTaskBranch('work/task')
+  await commitWork(repo, { on: TARGET, work: 'target work after the cut' })
+  await queueEntry(repo, { task: 'task', branch: 'work/task', target: TARGET })
+  const cwd = await addWorktree(repo, { name: 'task', branch: 'work/task' })
+
+  expect(measured(await touched({ cwd }))).toEqual({ base: target, reached: ['own work'] })
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: The TASK is found by the branch checked out, wherever that checkout stands
+// GIVEN a TASK whose `target` names a branch other than the BASE_BRANCH, and whose branch is checked
+//       out, in turn, in the main checkout and in a worktree outside `.proofspec/worktrees`
+// WHEN the touched command runs there with no `--since`
+// THEN it compares against the branch point with the TASK's TARGET_BRANCH
+it('finds the TASK by its branch in the main checkout and in a worktree elsewhere', async () => {
+  const { repo, target } = await makeTaskBranch('work/task')
+  await queueEntry(repo, { task: 'task', branch: 'work/task', target: TARGET })
+
+  const inMainCheckout = await touched({ cwd: repo.root })
+
+  const elsewhere = join((await makeRepo({})).root, 'checkout')
+  await repo.git(['checkout', 'main'])
+  await repo.git(['worktree', 'add', elsewhere, 'work/task'])
+  const inWorktree = await touched({ cwd: elsewhere })
+
+  expect(measured(inMainCheckout)).toEqual({ base: target, reached: ['own work'] })
+  expect(measured(inWorktree)).toEqual({ base: target, reached: ['own work'] })
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: On a branch no queue entry names the change is measured from the BASE_BRANCH
+// GIVEN a queue holding a TASK whose `target` names another branch, and a branch no queue entry names,
+//       cut from that target, checked out in turn in the main checkout and in a worktree under
+//       `.proofspec/worktrees` whose name the queue does not hold
+// WHEN the touched command runs there with no `--since`
+// THEN it compares against the branch point with the BASE_BRANCH, so the work already in that other
+//      branch is counted
+it('measures a branch no queue entry names from the BASE_BRANCH', async () => {
+  const { repo, main } = await makeTaskBranch('investigation')
+  await queueEntry(repo, { task: 'task', branch: 'work/task', target: TARGET })
+  const fromMain = { base: main, reached: ['own work', 'target work before the cut'] }
+
+  const inMainCheckout = await touched({ cwd: repo.root })
+  const cwd = await addWorktree(repo, { name: 'unqueued', branch: 'investigation' })
+  const inWorktree = await touched({ cwd })
+
+  expect(measured(inMainCheckout)).toEqual(fromMain)
+  expect(measured(inWorktree)).toEqual(fromMain)
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: A TASK branch with no commits of its own never counts unpublished work in its TARGET_BRANCH
+// GIVEN a TASK whose `target` names a branch other than the BASE_BRANCH, that branch ahead of its
+//       published tip, and the TASK's branch just cut from it with no commits of its own
+// WHEN the touched command runs on the TASK's branch with no `--since`
+// THEN it compares against the branch point with the TARGET_BRANCH, and reaches no requirement
+it('reaches nothing on a TASK branch just cut from an unpublished target', async () => {
+  const { repo, main, target } = await makeTargetRepo()
+  await publishAt(repo, { branch: TARGET, commit: main })
+  await queueEntry(repo, { task: 'task', branch: 'work/task', target: TARGET })
+  await repo.git(['checkout', '-b', 'work/task', TARGET])
+
+  expect(measured(await touched({ cwd: repo.root }))).toEqual({ base: target, reached: [] })
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: On any other branch with no commits of its own the change is measured from the BASE_BRANCH's published tip
+// GIVEN a BASE_BRANCH ahead of its published tip, and a branch just cut from it with no commits of its
+//       own, which is, in turn, that of a TASK that names no `target`, that of a TASK whose `target`
+//       names the BASE_BRANCH, and one no queue entry names
+// WHEN the touched command runs on that branch with no `--since`
+// THEN it compares against the branch point with the published tip, so the unpublished work is counted
+it('measures any other branch with no commits from the published tip', async () => {
+  const { repo, main: published } = await makeTargetRepo()
+  await commitWork(repo, { on: 'main', work: 'unpublished work' })
+  await publishAt(repo, { branch: 'main', commit: published })
+  await queueEntry(repo, { task: 'plain', branch: 'work/plain', target: undefined })
+  await queueEntry(repo, { task: 'explicit', branch: 'work/explicit', target: 'main' })
+
+  for (const branch of ['work/plain', 'work/explicit', 'unnamed']) {
+    await repo.git(['checkout', '-b', branch, 'main'])
+
+    expect(measured(await touched({ cwd: repo.root })), branch).toEqual({
+      base: published,
+      reached: ['unpublished work'],
+    })
+  }
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: A TARGET_BRANCH that does not exist cannot run
+// GIVEN a TASK whose `target` names a branch that has been deleted, once with no tag of that name and
+//       once with one, and whose branch is checked out
+// WHEN the touched command runs with no `--since`
+// THEN it exits the cannot-run code, and gives no answer measured from the BASE_BRANCH
+it('reports cannot-run when the target branch does not exist, tag or no tag', async () => {
+  const { repo } = await makeTaskBranch('work/task')
+  await queueEntry(repo, { task: 'task', branch: 'work/task', target: TARGET })
+  await repo.git(['branch', '-D', TARGET])
+
+  await refusalIn(repo.root)
+
+  // On the TASK's own work, so a run that took the tag for the branch would answer.
+  await repo.git(['update-ref', `refs/tags/${TARGET}`, 'work/task'])
+  await refusalIn(repo.root)
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: A TASK that names no `target` cannot run when the BASE_BRANCH does not exist
+// GIVEN a settings file whose baseBranch names a branch the repository does not have, and the
+//       checked-out branch of a TASK that names no `target`, cut from the branch named main
+// WHEN the touched command runs with no `--since`
+// THEN it exits the cannot-run code, and gives no answer measured from another branch
+it('reports cannot-run for a TASK with no target when the BASE_BRANCH does not exist', async () => {
+  const { repo } = await makeTargetRepo()
+  await repo.git(['branch', 'work/task', 'main'])
+  await commitWork(repo, { on: 'work/task', work: 'own work' })
+  await queueEntry(repo, { task: 'task', branch: 'work/task', target: undefined })
+  await repo.write('.proofspec/config.json', JSON.stringify({ baseBranch: 'absent' }))
+
+  await refusalIn(repo.root)
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: A TASK's own worktree whose MANIFEST cannot be read cannot run
+// GIVEN a TASK's own worktree under `.proofspec/worktrees`, and a queue entry for the TASK that holds,
+//       in turn, no MANIFEST, a MANIFEST that is not valid JSON, and one whose `target` is not a
+//       non-empty string
+// WHEN the touched command runs in that worktree with no `--since`
+// THEN it exits the cannot-run code, and gives no answer measured from the BASE_BRANCH
+it("reports cannot-run in a TASK's own worktree when its MANIFEST cannot be read", async () => {
+  const { repo } = await makeTaskBranch('work/task')
+  const cwd = await addWorktree(repo, { name: 'task', branch: 'work/task' })
+  await repo.write('.proofspec/dispatch/task/state', 'queued')
+
+  // No MANIFEST stands beside the state yet.
+  await refusalIn(cwd)
+
+  const named = { intentRef: 'docs/x.md', branch: 'work/task' }
+  const unreadable = ['{ not json', JSON.stringify({ ...named, target: '' }), JSON.stringify({ ...named, target: 7 })]
+  for (const manifest of unreadable) {
+    await repo.write('.proofspec/dispatch/task/MANIFEST', manifest)
+    await refusalIn(cwd)
+  }
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: Another TASK's unreadable MANIFEST does not stop the command
+// GIVEN a TASK with a readable MANIFEST whose `target` names a branch other than the BASE_BRANCH, and
+//       another queue entry whose MANIFEST cannot be read
+// WHEN the touched command runs in the first TASK's worktree with no `--since`
+// THEN it answers, compared against the branch point with the first TASK's TARGET_BRANCH
+it("answers past another TASK's unreadable MANIFEST", async () => {
+  const { repo, target } = await makeTaskBranch('work/task')
+  await queueEntry(repo, { task: 'task', branch: 'work/task', target: TARGET })
+  await repo.write('.proofspec/dispatch/another/MANIFEST', '{ not json')
+  await repo.write('.proofspec/dispatch/another/state', 'queued')
+  const cwd = await addWorktree(repo, { name: 'task', branch: 'work/task' })
+
+  expect(measured(await touched({ cwd }))).toEqual({ base: target, reached: ['own work'] })
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: Two queue entries naming the checked-out branch with different TARGET_BRANCHes cannot run
+// GIVEN two queue entries whose MANIFESTs name the checked-out branch, and whose TARGET_BRANCHes
+//       differ
+// WHEN the touched command runs with no `--since`
+// THEN it exits the cannot-run code with a reason naming both TASKs
+it('reports cannot-run naming both TASKs when their targets differ', async () => {
+  const { repo } = await makeTaskBranch('work/shared')
+  await repo.git(['branch', 'hotfix', 'main'])
+  await queueEntry(repo, { task: 'alpha-task', branch: 'work/shared', target: TARGET })
+  await queueEntry(repo, { task: 'beta-task', branch: 'work/shared', target: 'hotfix' })
+
+  const reason = await refusalIn(repo.root)
+
+  expect(reason).toContain('alpha-task')
+  expect(reason).toContain('beta-task')
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: Two queue entries naming the checked-out branch with the same TARGET_BRANCH do run
+// GIVEN two queue entries whose MANIFESTs name the checked-out branch, where in turn both name the
+//       same `target`, and one names no `target` while the other names the BASE_BRANCH
+// WHEN the touched command runs with no `--since`
+// THEN it answers, compared against the branch point with the TARGET_BRANCH the two share
+it('answers when two TASKs on one branch share a target', async () => {
+  const { repo, main, target } = await makeTaskBranch('work/shared')
+  await queueEntry(repo, { task: 'alpha-task', branch: 'work/shared', target: TARGET })
+  await queueEntry(repo, { task: 'beta-task', branch: 'work/shared', target: TARGET })
+  const bothNamed = await touched({ cwd: repo.root })
+
+  await queueEntry(repo, { task: 'alpha-task', branch: 'work/shared', target: undefined })
+  await queueEntry(repo, { task: 'beta-task', branch: 'work/shared', target: 'main' })
+  const oneImplied = await touched({ cwd: repo.root })
+
+  expect(measured(bothNamed)).toEqual({ base: target, reached: ['own work'] })
+  expect(measured(oneImplied)).toEqual({ base: main, reached: ['own work', 'target work before the cut'] })
+})
+
+// Requirement: A command says which scenarios a change touched
+// Scenario: A revision given on the command line is used where the TARGET_BRANCH could not be settled
+// GIVEN the checked-out branch of a TASK whose TARGET_BRANCH does not exist, then of one whose own
+//       worktree has a MANIFEST that cannot be read, then of two whose TARGET_BRANCHes differ
+// WHEN the touched command runs with `--since` naming a revision
+// THEN each run answers, compared against the revision given
+it('uses the revision given where the target could not be settled', async () => {
+  // Two commits of its own, so the revision given is neither main's branch point nor the target's.
+  const { repo } = await makeTaskBranch('work/task')
+  const given = await repo.git(['rev-parse', 'work/task'])
+  await commitWork(repo, { on: 'work/task', work: 'later work' })
+  const fromGiven = { base: given, reached: ['later work'] }
+
+  await queueEntry(repo, { task: 'task', branch: 'work/task', target: 'absent' })
+  const missingTarget = await touched({ cwd: repo.root, since: given })
+
+  const cwd = await addWorktree(repo, { name: 'task', branch: 'work/task' })
+  await repo.write('.proofspec/dispatch/task/MANIFEST', '{ not json')
+  const unreadableManifest = await touched({ cwd, since: given })
+
+  await queueEntry(repo, { task: 'task', branch: 'work/task', target: TARGET })
+  await queueEntry(repo, { task: 'rival', branch: 'work/task', target: 'main' })
+  const differingTargets = await touched({ cwd, since: given })
+
+  expect(measured(missingTarget)).toEqual(fromGiven)
+  expect(measured(unreadableManifest)).toEqual(fromGiven)
+  expect(measured(differingTargets)).toEqual(fromGiven)
 })
 
 // Requirement: touched measures the tests a caller gives it

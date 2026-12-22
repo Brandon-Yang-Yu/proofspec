@@ -1,8 +1,13 @@
 // Capability: inflight
 
-import { expect, it } from 'vitest'
+import { afterEach, expect, it } from 'vitest'
+import { inflight } from '../../src/cli/index.ts'
 import { computeGraph } from '../../src/inflight/index.ts'
-import type { TaskChange } from '../../src/inflight/index.ts'
+import type { TaskChange, TaskEntry } from '../../src/inflight/index.ts'
+import { cleanupRepos, makeGitRepo } from '../cli/support.ts'
+import type { GitRepo } from '../cli/support.ts'
+
+afterEach(cleanupRepos)
 
 function change(task: string, options: Partial<TaskChange> = {}): TaskChange {
   return {
@@ -12,6 +17,40 @@ function change(task: string, options: Partial<TaskChange> = {}): TaskChange {
     blockedBy: [],
     ...options,
   }
+}
+
+type Files = Readonly<Record<string, string>>
+
+/** A glossary defining two TERMs, neither in terms of the other. */
+function glossaryOf(definitions: { readonly foo: string; readonly bar: string }): string {
+  return `### Term: FOO\n\n${definitions.foo}\n\n### Term: BAR\n\n${definitions.bar}\n`
+}
+
+async function commitOnNewBranch(repo: GitRepo, branch: string, files: Files): Promise<void> {
+  await repo.git(['checkout', '-b', branch])
+  for (const [path, content] of Object.entries(files)) await repo.write(path, content)
+  await repo.git(['add', 'specs'])
+  await repo.git(['commit', '-m', `${branch}: edit`])
+}
+
+/**
+ * Queues TASK `a` with `target: 'release'`: `release` is cut from `main` and commits its own
+ * files, then `work/a` is cut from `release` and commits its own. `main` never takes the work
+ * of `release`, so a graph measured from `main` would charge the TASK with both commits.
+ */
+async function enterTaskOnRelease(repo: GitRepo, edits: { readonly release: Files; readonly task: Files }): Promise<void> {
+  await commitOnNewBranch(repo, 'release', edits.release)
+  await commitOnNewBranch(repo, 'work/a', edits.task)
+  await repo.git(['checkout', 'main'])
+  const manifest = { intentRef: 'docs/x.md', branch: 'work/a', target: 'release' }
+  await repo.write('.proofspec/dispatch/a/MANIFEST', JSON.stringify(manifest))
+  await repo.write('.proofspec/dispatch/a/state', 'queued')
+}
+
+async function readTaskEntry(repo: GitRepo, task: string): Promise<TaskEntry | undefined> {
+  const outcome = await inflight({ cwd: repo.root })
+  if (outcome.kind !== 'inflight') throw new Error(`expected an inflight report, got ${outcome.kind}`)
+  return outcome.report.tasks.find(one => one.task === task)
 }
 
 // Requirement: The graph reports a writes edge for every CAPABILITY_FILE and TERM a TASK's branch changed
@@ -49,6 +88,41 @@ it('reports a writes edge for every TERM whose definition changed', () => {
 
   const task = graph.tasks.find(one => one.task === 'a')
   expect(task?.writes).toEqual([{ kind: 'term', name: 'MANIFEST' }])
+})
+
+// Requirement: The graph reports a writes edge for every CAPABILITY_FILE and TERM a TASK's branch changed
+// Scenario: No writes edge is reported for what the TASK's own TARGET_BRANCH already changed
+// GIVEN a TASK whose `target` names a branch that edited one CAPABILITY_FILE and changed one TERM
+//       since it left the BASE_BRANCH, and whose own branch, cut from there, edited another
+//       CAPABILITY_FILE and changed another TERM
+// WHEN the inflight command is run
+// THEN the TASK's writes edges name what its own branch edited and changed, and neither the
+//      CAPABILITY_FILE nor the TERM its TARGET_BRANCH had already changed
+it('reports no writes edge for what its own TARGET_BRANCH already changed', async () => {
+  const repo = await makeGitRepo({
+    'specs/cli.md': '# cli\n',
+    'specs/guard.md': '# guard\n',
+    'specs/glossary.md': glossaryOf({ foo: 'The first foo.', bar: 'The first bar.' }),
+  })
+  await enterTaskOnRelease(repo, {
+    release: {
+      'specs/cli.md': '# cli\n\nchanged by release\n',
+      'specs/glossary.md': glossaryOf({ foo: 'The second foo.', bar: 'The first bar.' }),
+    },
+    task: {
+      'specs/guard.md': '# guard\n\nchanged by a\n',
+      'specs/glossary.md': glossaryOf({ foo: 'The second foo.', bar: 'The second bar.' }),
+    },
+  })
+
+  const task = await readTaskEntry(repo, 'a')
+
+  // The glossary is here because the TASK's own branch edited it to change BAR.
+  expect(task?.writes).toEqual([
+    { kind: 'capability', name: 'glossary' },
+    { kind: 'capability', name: 'guard' },
+    { kind: 'term', name: 'BAR' },
+  ])
 })
 
 // Requirement: The graph reports a reopened edge to every other CAPABILITY_FILE a changed TERM reaches
@@ -115,6 +189,29 @@ it('reports only the writes edge for a CAPABILITY_FILE both edited and reopened'
   const task = graph.tasks.find(one => one.task === 'a')
   expect(task?.writes).toEqual([{ kind: 'capability', name: 'inflight' }, { kind: 'term', name: 'MANIFEST' }])
   expect(task?.reopened).toEqual([])
+})
+
+// Requirement: The graph reports a reopened edge to every other CAPABILITY_FILE a changed TERM reaches
+// Scenario: A TERM the TASK's own TARGET_BRANCH already changed reopens nothing for the TASK
+// GIVEN a TASK whose `target` names a branch that changed one TERM since it left the BASE_BRANCH,
+//       whose own branch, cut from there, changed another TERM, and one CAPABILITY_FILE using each
+// WHEN the inflight command is run
+// THEN the TASK's reopened edges reach the CAPABILITY_FILE that uses the TERM its own branch
+//      changed, and not the one that uses only the TERM its TARGET_BRANCH had already changed
+it('reopens nothing through a TERM its own TARGET_BRANCH already changed', async () => {
+  const repo = await makeGitRepo({
+    'specs/uses-foo.md': '### Requirement: Something about FOO\n\nUses FOO in its own words.\n',
+    'specs/uses-bar.md': '### Requirement: Something about BAR\n\nUses BAR in its own words.\n',
+    'specs/glossary.md': glossaryOf({ foo: 'The first foo.', bar: 'The first bar.' }),
+  })
+  await enterTaskOnRelease(repo, {
+    release: { 'specs/glossary.md': glossaryOf({ foo: 'The second foo.', bar: 'The first bar.' }) },
+    task: { 'specs/glossary.md': glossaryOf({ foo: 'The second foo.', bar: 'The second bar.' }) },
+  })
+
+  const task = await readTaskEntry(repo, 'a')
+
+  expect(task?.reopened).toEqual([{ kind: 'capability', name: 'uses-bar' }])
 })
 
 // Requirement: The graph draws a blockedBy edge straight from the MANIFEST

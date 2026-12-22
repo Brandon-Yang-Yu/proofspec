@@ -216,6 +216,10 @@ not a git repository, or a revision it cannot resolve — SHALL exit the cannot-
 <!-- scenarios: generated -->
 - "A KEY no touched requirement carries cannot run" → tests/cli/touched.test.ts
 - "A PROOF the change removed is named from the base revision" → tests/cli/touched.test.ts
+- "A TARGET_BRANCH that does not exist cannot run" → tests/cli/touched.test.ts
+- "A TASK branch with no commits of its own never counts unpublished work in its TARGET_BRANCH" → tests/cli/touched.test.ts
+- "A TASK that names no `target` cannot run when the BASE_BRANCH does not exist" → tests/cli/touched.test.ts
+- "A TASK's own worktree whose MANIFEST cannot be read cannot run" → tests/cli/touched.test.ts
 - "A change committed since the branch left the BASE_BRANCH is counted" → tests/cli/touched.test.ts
 - "A change inside a PROOF names the scenario and where its requirement is written" → tests/cli/touched.test.ts
 - "A changed file that cannot be read back cannot run" → tests/cli/touched.test.ts
@@ -225,21 +229,29 @@ not a git repository, or a revision it cannot resolve — SHALL exit the cannot-
 - "A line deleted outside every PROOF reaches no scenario" → tests/cli/touched.test.ts
 - "A main with no configured upstream measures from where origin stands" → tests/cli/touched.test.ts
 - "A requirement no CAPABILITY_FILE declares carries no prose" → tests/cli/touched.test.ts
+- "A revision given on the command line is used where the TARGET_BRANCH could not be settled" → tests/cli/touched.test.ts
 - "A revision given on the command line replaces the branch point" → tests/cli/touched.test.ts
 - "A scenario proven inside a shared test carries every run of lines that prove it" → tests/cli/touched.test.ts
 - "A step deleted beside an edited PROOF says both changed" → tests/cli/touched.test.ts
 - "A step deleted from the Gherkin says the CLAIM changed" → tests/cli/touched.test.ts
 - "A test file not yet added to git is counted" → tests/cli/touched.test.ts
 - "A touched scenario carries the source of the lines that prove it" → tests/cli/touched.test.ts
+- "Another TASK's unreadable MANIFEST does not stop the command" → tests/cli/touched.test.ts
+- "On a TASK's branch the change is measured from where it left the TASK's TARGET_BRANCH" → tests/cli/touched.test.ts
+- "On a branch no queue entry names the change is measured from the BASE_BRANCH" → tests/cli/touched.test.ts
+- "On any other branch with no commits of its own the change is measured from the BASE_BRANCH's published tip" → tests/cli/touched.test.ts
 - "On main the default base is where main's upstream stands" → tests/cli/touched.test.ts
 - "One requirement holds every scenario of it the change touched" → tests/cli/touched.test.ts
 - "Requirements come back in capability then requirement order" → tests/cli/touched.test.ts
+- "The TASK is found by the branch checked out, wherever that checkout stands" → tests/cli/touched.test.ts
 - "The lines that prove nothing are counted in the work list and asked for on their own" → tests/cli/touched.test.ts
 - "The requirement a touched scenario proves carries the prose written under it" → tests/cli/touched.test.ts
 - "The terminal form of one requirement says how to record either verdict" → tests/cli/touched.test.ts
 - "The terminal form of the lines that prove nothing carries them" → tests/cli/touched.test.ts
 - "The touched command answers with one entry for each requirement it reached" → tests/cli/touched.test.ts
 - "Touched scenarios come back in file order" → tests/cli/touched.test.ts
+- "Two queue entries naming the checked-out branch with different TARGET_BRANCHes cannot run" → tests/cli/touched.test.ts
+- "Two queue entries naming the checked-out branch with the same TARGET_BRANCH do run" → tests/cli/touched.test.ts
 <!-- /scenarios -->
 
 ### Requirement: The touched command holds the gate until every PROMISE it reached has been judged
@@ -578,10 +590,24 @@ settings file. Two places that each spelled the name for themselves would ask ab
 different branches once the setting is made.
 
 <!-- scenarios: generated -->
+- "A TARGET_BRANCH that does not exist is a cannot-run for impact" → tests/cli/base-branch.test.ts
+- "A TASK that names no `target` is a cannot-run for impact when the BASE_BRANCH does not exist" → tests/cli/base-branch.test.ts
+- "A TASK's own worktree whose MANIFEST cannot be read is a cannot-run for impact" → tests/cli/base-branch.test.ts
+- "A revision given on the command line is what impact measures from where the TARGET_BRANCH could not be settled" → tests/cli/base-branch.test.ts
 - "A scheduling pass settles a mergeable TASK whose branch landed in the branch the settings file names" → tests/cli/base-branch.test.ts
+- "Another TASK's unreadable MANIFEST does not stop impact" → tests/cli/base-branch.test.ts
+- "Every place asks about the branch a TASK's `target` names" → tests/cli/base-branch.test.ts
+- "Every place reads the branch when a tag shares the TARGET_BRANCH's name" → tests/cli/base-branch.test.ts
 - "Naming no branch, every place takes main" → tests/cli/base-branch.test.ts
+- "On a TASK branch with no commits of its own impact never counts unpublished work in its TARGET_BRANCH" → tests/cli/base-branch.test.ts
+- "On a TASK's branch impact measures from where it left the TASK's TARGET_BRANCH" → tests/cli/base-branch.test.ts
+- "On a branch no queue entry names impact measures from the BASE_BRANCH" → tests/cli/base-branch.test.ts
+- "On any other branch with no commits of its own impact measures from the BASE_BRANCH's published tip" → tests/cli/base-branch.test.ts
 - "The census measures each TASK against the branch the settings file names" → tests/cli/base-branch.test.ts
+- "The diff base impact measures from is the branch the settings file names" → tests/cli/base-branch.test.ts
 - "The diff base touched measures from is the branch the settings file names" → tests/cli/base-branch.test.ts
+- "Two queue entries naming the checked-out branch with different TARGET_BRANCHes are a cannot-run for impact" → tests/cli/base-branch.test.ts
+- "Two queue entries naming the checked-out branch with the same TARGET_BRANCH let impact run" → tests/cli/base-branch.test.ts
 - "settle_task settles a TASK whose branch landed in the branch the settings file names" → tests/cli/base-branch.test.ts
 <!-- /scenarios -->
 

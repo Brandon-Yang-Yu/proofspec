@@ -30,11 +30,14 @@ to explain.
 <!-- scenarios: generated -->
 - "A MANIFEST missing a required field is refused, naming the field" → tests/inflight/manifest.test.ts
 - "A MANIFEST whose JSON does not parse is refused, naming why" → tests/inflight/manifest.test.ts
+- "A MANIFEST with no `target` is not refused, and reads as naming no target" → tests/inflight/manifest.test.ts
 - "A `blocked` entry missing its `reason` is refused, naming why, wherever it stands in the list" → tests/inflight/manifest.test.ts
 - "A `blocked` entry missing its `task` is refused, naming why, wherever it stands in the list" → tests/inflight/manifest.test.ts
 - "A `blocked` in the older single form is not refused, and reads as a list of one entry" → tests/inflight/manifest.test.ts
 - "A `blocked` listing several whole entries is not refused, and reads every entry in order" → tests/inflight/manifest.test.ts
 - "A `blocked` that is an empty list is refused, naming why" → tests/inflight/manifest.test.ts
+- "A `target` naming a branch is read exactly as written" → tests/inflight/manifest.test.ts
+- "A `target` that is present but is not a non-empty string is refused, naming `target`" → tests/inflight/manifest.test.ts
 <!-- /scenarios -->
 
 ### Requirement: A TASK's state is read literally
@@ -72,11 +75,15 @@ dangling name, and a graph that quietly read it as an unblocked TASK would hide 
 fact a reader needs pointed out.
 
 <!-- scenarios: generated -->
-- "A TASK carrying no `blocked` is read from its merge-base with the BASE_BRANCH" → tests/inflight/bases.test.ts
-- "A TASK whose `blocked` names TASKs the queue does not hold carries one named" → tests/inflight/bases.test.ts
-- "A TASK whose `blocked` names a TASK that has merged is read from the BASE_BRANCH" → tests/inflight/bases.test.ts
-- "A TASK whose `blocked` names a merged TASK measures against the BASE_BRANCH even" → tests/inflight/end-to-end.test.ts
+- "A TASK carrying no `blocked` is read from its merge-base with its TARGET_BRANCH" → tests/inflight/bases.test.ts
+- "A TASK that names no `target` carries a named problem when the BASE_BRANCH does not exist" → tests/inflight/bases.test.ts
+- "A TASK whose TARGET_BRANCH does not exist carries a named problem, for that TASK alone" → tests/inflight/bases.test.ts
+- "A TASK whose `blocked` names TASKs the queue does not hold carries one named problem for each" → tests/inflight/bases.test.ts
+- "A TASK whose `blocked` names a TASK that has merged is read from its TARGET_BRANCH" → tests/inflight/bases.test.ts
+- "A TASK whose `blocked` names a merged TASK is measured against its TARGET_BRANCH even though its own branch was built on the merged TASK's" → tests/inflight/end-to-end.test.ts
+- "A TASK whose `target` names both a branch and a tag is read from the branch" → tests/inflight/bases.test.ts
 - "A TASK whose own state has reached merged is not read into the graph at all" → tests/inflight/bases.test.ts
+- "Two TASKs with different TARGET_BRANCHes are each read from their own" → tests/inflight/bases.test.ts
 <!-- /scenarios -->
 
 ### Requirement: The census names every requirement and TERM a TASK's branch rewrote, relative to its TARGET_BRANCH
@@ -111,12 +118,15 @@ task inside it that cannot be read, and the one "A TASK that cannot be read carr
 problem, and the rest of the graph still answers" already keeps for the graph itself.
 
 <!-- scenarios: generated -->
+- "A TASK that names no `target` carries a named problem in the census when the BASE_BRANCH does not exist" → tests/inflight/census.test.ts
+- "A TASK whose TARGET_BRANCH does not exist carries a named problem, and every other TASK's census still answers" → tests/inflight/census.test.ts
 - "A TASK whose own census could not be read is a named problem, and every other TASK still answers" → tests/inflight/census.test.ts
 - "A requirement neither end moved is absent from the census entirely" → tests/inflight/census.test.ts
 - "A requirement the branch added is answered as new, carrying only the after text" → tests/inflight/census.test.ts
 - "A requirement the branch removed is answered as gone, carrying only the before text" → tests/inflight/census.test.ts
 - "A rewritten TERM is answered beside that file's rewritten requirements" → tests/inflight/census.test.ts
 - "A rewritten requirement's description is answered as reworded, carrying both texts" → tests/inflight/census.test.ts
+- "Each TASK's census is measured from its merge-base with its own TARGET_BRANCH" → tests/inflight/census.test.ts
 <!-- /scenarios -->
 
 ### Requirement: The graph reports a writes edge for every CAPABILITY_FILE and TERM a TASK's branch changed
@@ -131,6 +141,7 @@ built from, both start from what a TASK actually wrote.
 <!-- scenarios: generated -->
 - "A writes edge is reported for every CAPABILITY_FILE the branch edited" → tests/inflight/graph.test.ts
 - "A writes edge is reported for every TERM whose definition the branch changed" → tests/inflight/graph.test.ts
+- "No writes edge is reported for what the TASK's own TARGET_BRANCH already changed" → tests/inflight/graph.test.ts
 <!-- /scenarios -->
 
 ### Requirement: The graph reports a reopened edge to every other CAPABILITY_FILE a changed TERM reaches
@@ -157,6 +168,7 @@ would put a promise in the spec no scenario could prove.
 
 <!-- scenarios: generated -->
 - "A CAPABILITY_FILE both edited and reopened carries only the writes edge" → tests/inflight/graph.test.ts
+- "A TERM the TASK's own TARGET_BRANCH already changed reopens nothing for the TASK" → tests/inflight/graph.test.ts
 - "A changed TERM in a real glossary file reopens a real CAPABILITY_FILE that uses it" → tests/inflight/end-to-end.test.ts
 - "A reopened edge reaches a CAPABILITY_FILE whose requirement words use a TERM that is" → tests/inflight/graph.test.ts
 - "A reopened edge reaches a CAPABILITY_FILE whose requirement words use a changed TERM" → tests/inflight/graph.test.ts
