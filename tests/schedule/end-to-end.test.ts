@@ -412,7 +412,7 @@ it('keeps a mergeable TASK\'s state word when its branch has not landed', async 
   await enterTask(repo, 'unlanded-stand', { edit: 'specs/cli.md' })
 
   await expectPassLeavesStanding(repo, 'unlanded-stand')
-}, 15000)
+})
 
 // Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 // Scenario: A TASK whose branch has landed but whose word is not mergeable keeps its state word exactly as it stands
@@ -571,7 +571,7 @@ it('does not settle a TASK that landed in the BASE_BRANCH but not in its target'
   await land(repo, 'alpha', 'main')
 
   await expectPassLeavesStanding(repo, 'alpha')
-}, 15000)
+})
 
 // Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch has landed in its TARGET_BRANCH
 // Scenario: A mergeable TASK that names no `target` is not settled by landing in another branch
@@ -629,7 +629,7 @@ it('does not settle a TASK with no target when the BASE_BRANCH does not exist', 
   await land(repo, 'alpha', 'main')
 
   await expectPassLeavesStanding(repo, 'alpha')
-}, 15000)
+})
 
 // Requirement: A merged TASK's queue entry is pruned once nothing still names it
 // Scenario: A merged TASK nothing still names is pruned from the queue directory

@@ -207,7 +207,8 @@ export async function runReportTaskPhase(env: ReportEnv, phase: string, round?: 
  */
 export async function runSettleTask(env: ReportEnv, fireSchedulingPass?: FireSchedulingPass): Promise<SettleResult> {
   // The session stands in its TASK's worktree, whose branch may carry its own stale copy of
-  // the settings file: the base it settles against is the one the handed queue root names.
+  // the settings file: the BASE_BRANCH, which a TASK naming no target settles against, is the
+  // one the handed queue root names.
   const settings = readSettings(env.queueRoot)
   if (!settings.ok) return { ok: false, reason: `TASK ${env.task} cannot be settled: ${settings.reason}` }
   return settleTask({ queueRoot: env.queueRoot, task: env.task, baseBranch: settings.settings.baseBranch, fireSchedulingPass })
@@ -370,7 +371,7 @@ async function checkBlockers(cwd: string, input: EnqueueTaskInput): Promise<{ re
     }
     // Only the word `merged` reads as merged, so an entry with no state file is still in flight.
     if (stateOf((await readState(cwd, blocker)) ?? '') === 'merged') continue
-    const compared = await checkSameTarget(cwd, { own: input.target, blocker, blockers: entry.read.manifest.target })
+    const compared = await checkSameTarget(cwd, { ownTarget: input.target, blocker, blockerTarget: entry.read.manifest.target })
     if (!compared.ok) return compared
   }
   return { ok: true }
@@ -381,29 +382,29 @@ async function checkBlockers(cwd: string, input: EnqueueTaskInput): Promise<{ re
  *  refuses no call that never needed the BASE_BRANCH's name. */
 async function checkSameTarget(
   cwd: string,
-  targets: { readonly own: string | undefined; readonly blocker: string; readonly blockers: string | undefined },
+  targets: { readonly ownTarget: string | undefined; readonly blocker: string; readonly blockerTarget: string | undefined },
 ): Promise<{ readonly ok: true } | Refusal> {
-  const { own, blocker, blockers } = targets
-  if (own === blockers) return { ok: true }
-  const differs = (ownBranch: string, blockersBranch: string): Refusal => ({
+  const { ownTarget, blocker, blockerTarget } = targets
+  if (ownTarget === blockerTarget) return { ok: true }
+  const refuseDifferent = (ownBranch: string, blockerBranch: string): Refusal => ({
     ok: false,
-    reason: `blocker ${blocker} has a different target branch: it lands in ${blockersBranch}, and this TASK starts from ${ownBranch}. Bring one branch into the other first, then queue this TASK`,
+    reason: `blocker ${blocker} has a different target branch: it lands in ${blockerBranch}, and this TASK starts from ${ownBranch}. Bring one branch into the other first, then queue this TASK`,
   })
-  if (own !== undefined && blockers !== undefined) return differs(own, blockers)
+  if (ownTarget !== undefined && blockerTarget !== undefined) return refuseDifferent(ownTarget, blockerTarget)
 
   const settings = await readCommandSettings(cwd)
   if (!settings.ok) return settings
   const { baseBranch } = settings.settings
-  const ownBranch = own ?? baseBranch
-  const blockersBranch = blockers ?? baseBranch
-  return ownBranch === blockersBranch ? { ok: true } : differs(ownBranch, blockersBranch)
+  const ownBranch = ownTarget ?? baseBranch
+  const blockerBranch = blockerTarget ?? baseBranch
+  return ownBranch === blockerBranch ? { ok: true } : refuseDifferent(ownBranch, blockerBranch)
 }
 
 /**
  * The whole of `enqueue_task`'s own job: validate the TASK name, the `blocked` list with the
  * TASKs it names, and the `target`, flatten the input onto a real `Manifest`, then answer
- * exactly what `enqueue()` answers — its own write outcome is `enqueue()`'s to decide, not re-judged here. Once a TASK is genuinely newly queued, a
- * scheduling pass runs immediately — the event `specs/schedule.md` already names, closed here
+ * exactly what `enqueue()` answers — its own write outcome is `enqueue()`'s to decide, not
+ * re-judged here. Once a TASK is genuinely newly queued, a scheduling pass runs immediately — the event `specs/schedule.md` already names, closed here
  * (`specs/handoff.md`, "A successful enqueue immediately triggers a scheduling pass"). A
  * refusal to enqueue returns before that pass ever runs: nothing new entered the queue.
  */

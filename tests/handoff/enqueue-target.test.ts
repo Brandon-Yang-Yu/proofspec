@@ -275,7 +275,7 @@ it('refuses a blocker on the queue whose MANIFEST cannot be read, naming the blo
 
   expect(refusalsOf(results)).toEqual(cases.map(({ blocker }) => expect.stringContaining(blocker)))
   expect(await tasksWithAnEntry(repo, calls)).toEqual([])
-}, 15000)
+})
 
 // Requirement: enqueue_task refuses a target it cannot build on, and a blocker with a different TARGET_BRANCH
 // Scenario: A settings file that cannot be read is refused, naming the file, when only one of the two TASKs names a target

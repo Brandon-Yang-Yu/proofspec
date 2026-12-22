@@ -1247,8 +1247,8 @@ function graphFrom(gathered: QueueGatheredOk): Graph {
 
 /**
  * Runs one scheduling pass: prunes a merged TASK nothing still names, dispatches every TASK
- * that is ready (queued, not held, and not covered by a live LEASE, and not past the
- * live-session bound), and puts an unresolved relationship in front of a human at most
+ * that is ready (queued, not held, its named target branch there, not covered by a live LEASE,
+ * and not past the live-session bound), and puts an unresolved relationship in front of a human at most
  * once. Given a ruling instead, records it and does
  * nothing else — a ruling is a human answering a finding this command already raised, not a
  * pass over the queue.

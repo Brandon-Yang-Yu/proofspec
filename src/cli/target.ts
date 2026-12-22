@@ -7,9 +7,10 @@ import type { ManifestEntry } from './queue.ts'
 import { worktreePathFor } from './session.ts'
 
 /**
- * The one answer to "which branch is this TASK's TARGET_BRANCH, and does it exist". The graph,
- * the census, the settle, the scheduling pass, and the diff base of `touched` and `impact` all
- * ask here, so no two of them can measure one TASK against two different branches.
+ * The one answer to "which branch is this TASK's TARGET_BRANCH, and does it exist". The settle,
+ * the scheduling pass, and the diff base of `touched` and `impact` measure from what it answers.
+ * The graph and the census ask it only whether the branch exists, and measure from the revision
+ * `basesFor` names, which has to stay the same one.
  */
 
 /** A branch as a person names it, and the revision git is asked about it by. The two differ for

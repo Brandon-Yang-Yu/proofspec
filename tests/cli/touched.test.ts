@@ -1106,7 +1106,7 @@ it('reports cannot-run naming both TASKs when their targets differ', async () =>
     expect(reason).toContain('alpha-task')
     expect(reason).toContain('beta-task')
   }
-}, 15000)
+})
 
 // Requirement: A command says which scenarios a change touched
 // Scenario: Two queue entries naming the checked-out branch with the same TARGET_BRANCH do run

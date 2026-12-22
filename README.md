@@ -193,7 +193,7 @@ nothing in particular it answers with the work list — one line per requirement
 address to fetch it by and how much of it nobody has judged:
 
 ```sh
-npx proofspec touched              # the work list, since this branch left main
+npx proofspec touched              # the work list, since this branch left its target
 npx proofspec touched --since HEAD # since the last commit
 npx proofspec touched --format text
 ```
@@ -261,7 +261,7 @@ graph backwards from the functions you edited, through everything that calls the
 meets the tests — and lists the requirements those tests prove.
 
 ```sh
-npx proofspec impact                    # since this branch left main
+npx proofspec impact                    # since this branch left its target
 npx proofspec impact --depth 6          # walk further up the call chain
 npx proofspec impact --graph graph.json # walk a graph from a file instead of the index
 ```

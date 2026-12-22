@@ -34,7 +34,8 @@ export type ScheduleTask = {
 }
 
 /** One TASK as the merged-state producer needs it: the literal state word — the executor's
- * own claim its work is done — and the branch whose landing in its TARGET_BRANCH is git's to confirm. */
+ * own claim its work is done — and the branch whose landing in its TARGET_BRANCH is git's to
+ * confirm. */
 export type MergeCandidate = {
   readonly task: string
   readonly word: string

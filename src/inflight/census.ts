@@ -7,8 +7,8 @@ import type { TaskFailure } from './graph.ts'
 /**
  * How one requirement's prose moved between where a TASK's branch left its TARGET_BRANCH and
  * the branch tip. Mirrors `TermChange`'s three arms exactly — reworded, new, gone — so a reader
- * who knows one knows the other. There is no arm for a requirement that did not move, for the same reason
- * `TermChange` carries none: a row nobody has rewritten is not part of what a TASK's branch
+ * who knows one knows the other. There is no arm for a requirement that did not move, for the
+ * same reason `TermChange` carries none: a row nobody has rewritten is not part of what a TASK's branch
  * has to answer for.
  */
 export type RequirementChange =
