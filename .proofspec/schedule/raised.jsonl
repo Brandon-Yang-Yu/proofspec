@@ -10,3 +10,7 @@
 {"kind":"raised","key":"capability:schedule:claude-code-harness,per-repo-defaults,session-start-stderr,settable-main-branch,socket-per-repo","at":"2026-09-22T07:46:00.018Z"}
 {"kind":"raised","key":"capability:handoff:claude-code-harness,settable-main-branch","at":"2026-09-22T07:49:05.356Z"}
 {"kind":"ruled","key":"capability:handoff:claude-code-harness,settable-main-branch","at":"2026-09-22T11:51:14.514Z","ruling":"independent: different requirements in specs/handoff.md — claude-code-harness owns the scheduling-pass requirement, settable-main-branch changed one phrase in the census requirement's rationale; no shared row"}
+{"kind":"raised","key":"capability:schedule:per-repo-defaults,session-start-stderr,socket-per-repo","at":"2026-09-23T00:14:54.510Z"}
+{"kind":"ruled","key":"capability:schedule:per-repo-defaults,session-start-stderr,socket-per-repo","at":"2026-09-23T00:17:32.515Z","ruling":"stacking order: session-start-stderr merges first, then socket-per-repo, then per-repo-defaults. All three rewrite the same startSession requirement; each later merge rebases its wording on what has already landed. per-repo-defaults lands last — its text already carries both derivations (port + socket), so its merge is the union and final wording."}
+{"kind":"raised","key":"capability:schedule:per-repo-defaults,socket-per-repo","at":"2026-09-23T02:25:32.884Z"}
+{"kind":"raised","key":"capability:mcp:claude-agent-tools,provider-error-fallback","at":"2026-09-26T06:59:23.320Z"}
