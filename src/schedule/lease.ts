@@ -1,4 +1,4 @@
-import { BUILDING } from './types.ts'
+import { BUILDING, QUEUED } from './types.ts'
 import type { LeaseDecision, LeaseRecord, ScheduleTask } from './types.ts'
 
 /** How long a LEASE stands before it is reclaimable, absent the TASK's state advancing to `building`. */
@@ -28,8 +28,6 @@ export function leaseDecision(input: {
   const grace = input.graceMs ?? LEASE_GRACE_MS
   return elapsed < grace ? { kind: 'blocked' } : { kind: 'take' }
 }
-
-const QUEUED = 'queued'
 
 /** Which TASKs are ready to dispatch: queued, and not held on any TASK still live. */
 export function readyToDispatch(tasks: readonly ScheduleTask[], held: ReadonlySet<string>): readonly string[] {

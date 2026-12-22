@@ -17,7 +17,7 @@ export type Vocabulary = {
   readonly capabilities: readonly VocabularyCapability[]
 }
 
-/** What one in-flight TASK's branch changed, relative to the BASE_BRANCH, plus the blockedBy
+/** What one in-flight TASK's branch changed, relative to its TARGET_BRANCH, plus the blockedBy
  *  edges its MANIFEST records — empty when it records no `blocked`. */
 export type TaskChange = {
   readonly task: string

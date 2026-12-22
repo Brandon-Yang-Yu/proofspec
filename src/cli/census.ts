@@ -5,6 +5,7 @@ import { readCapabilityFile } from '../spec-file/index.ts'
 import type { CapabilitySpec } from '../spec-file/index.ts'
 import { changedSpecPaths, readFileAt } from './git.ts'
 import { readQueue, recordsFrom } from './queue.ts'
+import { resolveTarget } from './target.ts'
 
 const DEFAULT_SPECS_DIR = 'specs'
 
@@ -13,9 +14,9 @@ export type CensusRead = { readonly ok: true; readonly census: Census } | { read
 
 /**
  * Reads the conventional queue directory and answers the census `inflight` computes: every
- * in-flight TASK's own requirement and TERM rewrites, measured against the BASE_BRANCH its
+ * in-flight TASK's own requirement and TERM rewrites, measured against the TARGET_BRANCH its
  * edges already are. An absent or empty queue answers an empty census, the same way
- * `inflight`'s own graph does; one TASK whose branch or MANIFEST cannot be read is a named
+ * `inflight`'s own graph does; one TASK whose branch, MANIFEST, or TARGET_BRANCH cannot be read is a named
  * problem for that TASK alone, never a reason to refuse the rest.
  */
 export async function readCensus(
@@ -33,6 +34,11 @@ export async function readCensus(
 
   const reads: TaskCapabilityReads[] = []
   for (const basis of basesFor(records, baseBranch)) {
+    const target = await resolveTarget(cwd, basis.manifest, baseBranch)
+    if (!target.ok) {
+      failures.push({ task: basis.task, reason: target.reason })
+      continue
+    }
     const read = await readTaskCapabilities(cwd, basis, specsDir)
     if (!read.ok) {
       failures.push({ task: basis.task, reason: read.reason })

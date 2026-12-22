@@ -23,7 +23,7 @@ const WORKTREES_DIR = ['.proofspec', 'worktrees'] as const
 
 /** Where a TASK's own worktree lives by convention — this tool's own on-disk root, the same
  * one the queue directory and the review LEDGER already live under. */
-function worktreePathFor(cwd: string, task: string): string {
+export function worktreePathFor(cwd: string, task: string): string {
   return join(cwd, ...WORKTREES_DIR, task)
 }
 

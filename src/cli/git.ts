@@ -38,10 +38,9 @@ export type DiffRead =
   | { readonly ok: false; readonly reason: string }
 
 /**
- * Every file under the given paths the working tree has changed since the base revision, with
- * the lines that changed in each. The base is where this branch left the BASE_BRANCH unless a
- * revision is named, so run inside a worktree with no arguments it answers "what did this
- * branch touch".
+ * Every file under the given paths the working tree has changed since the base commit, with
+ * the lines that changed in each. The caller settles the base once (`diffBaseOf`,
+ * `src/cli/target.ts`), so a command that asks for two diffs measures both from one commit.
  *
  * It reads the working tree, not just what is committed: in a worktree most of the work is
  * uncommitted most of the time, and files not yet added to git are counted for the same
@@ -51,19 +50,9 @@ export async function readChangedFiles(options: {
   readonly cwd: string
   /** What to diff, as git pathspecs: a directory, or everything but one. */
   readonly paths: readonly string[]
-  readonly since: string | undefined
-  /** The BASE_BRANCH's name, as the project's settings file gives it. */
-  readonly baseBranch: string
+  readonly base: string
 }): Promise<DiffRead> {
-  const inWorkTree = await git(options.cwd, ['rev-parse', '--is-inside-work-tree'])
-  if (inWorkTree?.trim() !== 'true') return { ok: false, reason: `${options.cwd} is not a git repository` }
-
-  const named = options.since ?? (await defaultBase(options.cwd, options.baseBranch))
-  if (named === undefined) {
-    return { ok: false, reason: `could not find where this branch left ${options.baseBranch}; name a revision with --since` }
-  }
-  const base = (await git(options.cwd, ['rev-parse', '--verify', `${named}^{commit}`]))?.trim()
-  if (base === undefined) return { ok: false, reason: `${named} is not a revision this repository has` }
+  const { base } = options
 
   // The prefixes are pinned rather than taken from config, because `diff.noprefix` in a
   // person's global config would otherwise change what this parses.
@@ -89,8 +78,30 @@ export async function readFileAt(options: {
   return await git(options.cwd, ['show', `${options.rev}:./${options.path}`])
 }
 
+/** Whether `cwd` stands in a working tree at all. */
+export async function isInWorkTree(cwd: string): Promise<boolean> {
+  return (await git(cwd, ['rev-parse', '--is-inside-work-tree']))?.trim() === 'true'
+}
+
+/** The name of the branch checked out at `cwd`, or nothing when `HEAD` is on none. The full ref
+ *  is asked for and cut here, because git's own short form gains a `heads/` whenever a tag
+ *  shares the branch's name. */
+export async function checkedOutBranch(cwd: string): Promise<string | undefined> {
+  return (await git(cwd, ['symbolic-ref', '--quiet', 'HEAD']))?.trim().replace(/^refs\/heads\//, '')
+}
+
+/** The root of the checkout `cwd` stands in, main or linked. */
+export async function checkoutRootOf(cwd: string): Promise<string | undefined> {
+  return (await git(cwd, ['rev-parse', '--show-toplevel']))?.trim()
+}
+
+/** Where `HEAD` left a branch. */
+export async function branchPointWith(cwd: string, revision: string): Promise<string | undefined> {
+  return (await git(cwd, ['merge-base', 'HEAD', revision]))?.trim()
+}
+
 /**
- * Where a run that named no revision measures from. Off the BASE_BRANCH that is the branch
+ * Where a run measures from against the BASE_BRANCH. Off the BASE_BRANCH that is the branch
  * point. On the BASE_BRANCH the branch point is `HEAD` itself, which would answer "nothing
  * touched" over commits the next push is about to publish — the very list a held push sends
  * a reader to work through — so there the base is where the published tip stands: the
@@ -98,17 +109,20 @@ export async function readFileAt(options: {
  * ref a fetch leaves behind. A repo with neither keeps the branch point: nothing is
  * published to measure from.
  */
-async function defaultBase(cwd: string, branch: string): Promise<string | undefined> {
+export async function publishedPointWith(
+  cwd: string,
+  branch: { readonly name: string; readonly revision: string },
+): Promise<string | undefined> {
   const head = (await git(cwd, ['rev-parse', 'HEAD']))?.trim()
-  const branchPoint = (await git(cwd, ['merge-base', 'HEAD', branch]))?.trim()
+  const branchPoint = await branchPointWith(cwd, branch.revision)
   if (head === undefined || branchPoint === undefined) return undefined
   if (branchPoint !== head) return branchPoint
 
   const published =
-    (await git(cwd, ['rev-parse', '--verify', `${branch}@{upstream}`]))?.trim() ??
-    (await git(cwd, ['rev-parse', '--verify', `refs/remotes/origin/${branch}`]))?.trim()
+    (await git(cwd, ['rev-parse', '--verify', `${branch.name}@{upstream}`]))?.trim() ??
+    (await git(cwd, ['rev-parse', '--verify', `refs/remotes/origin/${branch.name}`]))?.trim()
   if (published === undefined) return branchPoint
-  return (await git(cwd, ['merge-base', 'HEAD', published]))?.trim() ?? branchPoint
+  return (await branchPointWith(cwd, published)) ?? branchPoint
 }
 
 /** Where two revisions last agreed, or the reason git could not answer. */
@@ -122,7 +136,7 @@ export type AncestorRead = { readonly ok: true; readonly isAncestor: boolean } |
 
 /**
  * Where two named revisions last agreed, without checking either one out. `inflight` measures
- * every TASK's branch against the BASE_BRANCH, and never the working tree.
+ * every TASK's branch against its TARGET_BRANCH, and never the working tree.
  */
 export async function mergeBase(options: { readonly cwd: string; readonly a: string; readonly b: string }): Promise<MergeBaseRead> {
   const a = await verifiedRevision(options.cwd, options.a)
@@ -232,7 +246,7 @@ export async function mainCheckoutOf(cwd: string): Promise<string> {
 }
 
 /** A revision confirmed to exist, resolved to its commit — or `undefined` when it does not. */
-async function verifiedRevision(cwd: string, rev: string): Promise<string | undefined> {
+export async function verifiedRevision(cwd: string, rev: string): Promise<string | undefined> {
   return (await git(cwd, ['rev-parse', '--verify', `${rev}^{commit}`]))?.trim()
 }
 

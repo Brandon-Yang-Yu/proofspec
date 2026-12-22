@@ -6,6 +6,7 @@ export { relationshipKey, rulingCommandFor, toRaise } from './relationships.ts'
 export { alreadyRaised, formatRaised, readRaised } from './raised.ts'
 export { judgeProcessFor, judgeWith, MAX_INTENT_CHARS, verdictFrom } from './judge.ts'
 export type { JudgeAgent, JudgeOutcome, JudgeProcess, JudgeRunner } from './judge.ts'
+export { QUEUED } from './types.ts'
 export type {
   HoldStatus,
   JudgeVerdict,

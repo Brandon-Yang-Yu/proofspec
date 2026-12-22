@@ -40,7 +40,7 @@ Commands:
   inflight Read the conventional queue directory and answer how the in-flight TASK found there
            relate to one another. Reports only, and always exits ok.
   schedule Run one scheduling pass over the queue: settle a mergeable TASK whose branch has landed
-           in the base branch, prune a merged TASK nothing still names, dispatch every ready
+           in its target branch, prune a merged TASK nothing still names, dispatch every ready
            TASK, and raise an unresolved relationship at most once. Given
            --ruling, records a human's ruling on an already-raised relationship instead.
            The bare command line supplies real startSession, judge, and notifyHuman actions
@@ -70,7 +70,8 @@ Settings:
   key missing, or holding a value that cannot be used, takes its default. A file that is not
   valid JSON fails the command, naming the file.
   executor        The harness an executor session runs: pi or claude (default: pi)
-  baseBranch      The branch the queue measures against (default: main)
+  baseBranch      The target branch of every TASK that names none of its own: the one it is
+                  measured against and settled into (default: main)
   judgeBin        The program the judge runs (default: pi)
   judgeTimeoutMs  How long the judge waits for an answer (default: 60000)
   maxSessions     How many executor sessions may run at once (default: 4)
@@ -82,7 +83,9 @@ Options:
   --specs <dir>   Where the capability files live (default: specs)
   --tests <dir>   Where the tests live (default: tests)
   --out <dir>     Where render writes its pages (default: build)
-  --since <rev>   What touched and impact compare against (default: the branch point)
+  --since <rev>   What touched and impact compare against (default: where the
+                  branch left its TASK's target branch, or the base branch when no TASK in the
+                  queue names it)
   --graph <file>  A call graph for impact to walk, instead of the indexed one
   --project <id>  The indexed project impact reads (default: derived from the directory)
   --depth <n>     How far up the call chain impact walks (default: 4)

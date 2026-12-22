@@ -20,10 +20,22 @@ export function readManifest(source: string): ManifestRead {
   if (typeof branch !== 'string') return { ok: false, reason: 'the MANIFEST is missing its branch field' }
   const blocked = readBlocked(record['blocked'])
   if (blocked !== undefined && !blocked.ok) return { ok: false, reason: blocked.reason }
+  // Refused rather than read as no target: a damaged field would otherwise send the TASK to the
+  // BASE_BRANCH, a branch nobody chose for it.
+  const target = record['target']
+  if (target !== undefined && (typeof target !== 'string' || target === '')) {
+    return { ok: false, reason: 'the MANIFEST carries a target that is not a non-empty string' }
+  }
 
-  return blocked === undefined
-    ? { ok: true, manifest: { intentRef, branch } }
-    : { ok: true, manifest: { intentRef, branch, blocked: blocked.blocked } }
+  return {
+    ok: true,
+    manifest: {
+      intentRef,
+      branch,
+      ...(blocked === undefined ? {} : { blocked: blocked.blocked }),
+      ...(target === undefined ? {} : { target }),
+    },
+  }
 }
 
 /** A `blocked` field's read: shaped and carried, refused naming why, or absent outright. */

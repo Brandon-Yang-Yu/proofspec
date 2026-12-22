@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readManifest, stateOf } from '../inflight/index.ts'
-import type { Manifest, TaskFailure, TaskRecord } from '../inflight/index.ts'
+import type { Manifest, ManifestRead, TaskFailure, TaskRecord } from '../inflight/index.ts'
 import { compareStrings } from '../order.ts'
 import type { ExecutorName } from '../settings.ts'
 
@@ -139,10 +139,38 @@ export function recordsFrom(tasks: readonly QueueEntry[]): {
 /** A TASK's own MANIFEST, parsed — or nothing when its queue entry has none, or the one it has
  * does not read. `session` needs a TASK's `branch` before it can start anything for it. */
 export async function manifestFor(cwd: string, task: string): Promise<Manifest | undefined> {
-  const raw = await readOptional(join(cwd, ...QUEUE_DIR, task, MANIFEST_FILE))
-  if (raw === undefined) return undefined
-  const parsed = readManifest(raw)
-  return parsed.ok ? parsed.manifest : undefined
+  const read = await readManifestOf(cwd, task)
+  return read.ok ? read.manifest : undefined
+}
+
+/** A TASK's own MANIFEST, parsed, or why it cannot be read — a missing file among the reasons. */
+export async function readManifestOf(cwd: string, task: string): Promise<ManifestRead> {
+  const path = join(cwd, ...QUEUE_DIR, task, MANIFEST_FILE)
+  const raw = await readOptional(path)
+  if (raw === undefined) return { ok: false, reason: `task ${task} has no ${MANIFEST_FILE} at ${path}` }
+  return readManifest(raw)
+}
+
+/** One queue entry by its MANIFEST alone. */
+export type ManifestEntry = { readonly task: string; readonly read: ManifestRead }
+
+/** Every entry's MANIFEST, or the reason the queue directory itself could not be listed. */
+export type ManifestsRead =
+  | { readonly ok: true; readonly entries: readonly ManifestEntry[] }
+  | { readonly ok: false; readonly reason: string }
+
+/**
+ * Every queue entry's MANIFEST, for a caller asking who the TASKs are rather than how they
+ * stand. Unlike `readQueue` it reads no `state` file, so an entry missing one is still found.
+ */
+export async function readManifests(cwd: string): Promise<ManifestsRead> {
+  const dir = join(cwd, ...QUEUE_DIR)
+  const names = await listTaskDirs(dir)
+  if (names === undefined) return { ok: false, reason: `${dir} could not be read` }
+  const entries = await Promise.all(
+    names.sort(compareStrings).map(async task => ({ task, read: await readManifestOf(cwd, task) })),
+  )
+  return { ok: true, entries }
 }
 
 /** A TASK's LEASE, as raw text (the instant it was taken), or nothing when it carries none. */

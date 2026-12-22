@@ -30,7 +30,7 @@ import { basesFor, computeGraph, GLOSSARY_CAPABILITY } from '../inflight/index.t
 import type { Graph, Relationship, TaskBasis, TaskChange, TaskFailure, TaskRecord, Vocabulary } from '../inflight/index.ts'
 import { docketView } from '../docket/index.ts'
 import type { QueueEntryRead, TaskPhase, TaskTimes } from '../docket/index.ts'
-import { alreadyRaised, entriesToPrune, holdStatusFor, leaseDecision, readyToDispatch, relationshipKey, tasksToMerge, toRaise } from '../schedule/index.ts'
+import { alreadyRaised, entriesToPrune, holdStatusFor, leaseDecision, QUEUED, readyToDispatch, relationshipKey, tasksToMerge, toRaise } from '../schedule/index.ts'
 import type { JudgeVerdict, MergeCandidate, RaisedEntry, SchedulePlan } from '../schedule/index.ts'
 import { isTestRefactor, sessionLaneFor } from './bound.ts'
 import { readCommandSettings } from './command-settings.ts'
@@ -45,6 +45,7 @@ import type { PhaseHistoryEntry } from './queue.ts'
 import { appendRaised, readRaisedLedger } from './raised.ts'
 import { commandLine, listTmuxSessions, tmuxAttachCommand } from './session.ts'
 import { settleTask } from './settle.ts'
+import { diffBaseOf, resolveTarget } from './target.ts'
 import { appendReview, readReviews } from './reviews.ts'
 import type {
   DescriptionChange,
@@ -376,7 +377,6 @@ async function reachedBy(options: RunOptions): Promise<ReachedNow | { readonly o
   if (!inputs.ok) return inputs
   const settings = await readCommandSettings(options.cwd)
   if (!settings.ok) return settings
-  const baseBranch = settings.settings.baseBranch
 
   const scans = inputs.tests.map(file => scanSource(file.source, { file: file.path }))
   // A test the scan could not read may hold the very proof the change touched, so the answer
@@ -385,13 +385,14 @@ async function reachedBy(options: RunOptions): Promise<ReachedNow | { readonly o
   if (unreadable.length > 0) return { ok: false, reason: reasonFor(unreadable, 'touched') }
   const sites = scans.flatMap(scan => scan.sites)
 
+  const from = await diffBaseOf({ cwd: options.cwd, since: options.since, baseBranch: settings.settings.baseBranch })
+  if (!from.ok) return from
   const diff = await readChangedFiles({
     cwd: options.cwd,
     // Where the caller gave its tests, the diff follows them: a root outside the conventional
     // tests/ is where this branch's test changes would otherwise hide from the work list.
     paths: options.tests?.roots ?? [options.testsDir ?? DEFAULT_TESTS_DIR],
-    since: options.since,
-    baseBranch,
+    base: from.base,
   })
   if (!diff.ok) return diff
 
@@ -444,8 +445,7 @@ async function reachedBy(options: RunOptions): Promise<ReachedNow | { readonly o
   const specDiff = await readChangedFiles({
     cwd: options.cwd,
     paths: [options.specsDir ?? DEFAULT_SPECS_DIR],
-    since: options.since,
-    baseBranch,
+    base: from.base,
   })
   if (!specDiff.ok) return specDiff
   const changed = await changedTermsSince({
@@ -760,12 +760,13 @@ export async function impact(options: RunOptions): Promise<Outcome> {
   if (!settings.ok) return { kind: 'cannot-run', reason: settings.reason }
 
   const testsDir = options.testsDir ?? DEFAULT_TESTS_DIR
+  const from = await diffBaseOf({ cwd: options.cwd, since: options.since, baseBranch: settings.settings.baseBranch })
+  if (!from.ok) return { kind: 'cannot-run', reason: from.reason }
   const diff = await readChangedFiles({
     cwd: options.cwd,
     // Everything but the tests: a changed test is `touched`'s question, not this one's.
     paths: ['.', `:(exclude)${testsDir}`],
-    since: options.since,
-    baseBranch: settings.settings.baseBranch,
+    base: from.base,
   })
   if (!diff.ok) return { kind: 'cannot-run', reason: diff.reason }
 
@@ -1216,6 +1217,11 @@ async function gatherQueue(options: RunOptions, baseBranch: string): Promise<Que
 
   const changes: TaskChange[] = []
   for (const basis of basesFor(records, baseBranch)) {
+    const target = await resolveTarget(options.cwd, basis.manifest, baseBranch)
+    if (!target.ok) {
+      failures.push({ task: basis.task, reason: target.reason })
+      continue
+    }
     const measured = await measure(options.cwd, basis)
     if (!measured.ok) {
       failures.push({ task: basis.task, reason: measured.reason })
@@ -1288,10 +1294,14 @@ export async function schedule(options: RunOptions): Promise<Outcome> {
       .filter(status => status.kind === 'held')
       .map(status => status.task),
   )
+  // Named before the guards below: a TASK whose target branch is missing is not ready, so it
+  // must not demand a startSession action nothing would use.
+  const waiting = await waitingOnTarget(options.cwd, { gathered, baseBranch: settings.baseBranch })
+  const waitingTasks = new Set(waiting.map(one => one.task))
   const ready = readyToDispatch(
     [...gathered.words].map(([task, word]) => ({ task, word })),
     held,
-  )
+  ).filter(task => !waitingTasks.has(task))
 
   // Checked before anything below actually touches the queue: a pass that cannot finish must
   // not have already pruned an entry or started a session nothing in its outcome reports.
@@ -1361,8 +1371,29 @@ export async function schedule(options: RunOptions): Promise<Outcome> {
   const raised = await raiseRelationships(options, graph.relationships, gathered.records)
   if (!raised.ok) return { kind: 'cannot-run', reason: raised.reason }
 
-  const plan: SchedulePlan = { baseBranch: settings.baseBranch, merged, pruned, started, blocked, deferred, raised: raised.raised }
+  const plan: SchedulePlan = { merged, pruned, started, blocked, deferred, waiting, raised: raised.raised }
   return { kind: 'scheduled', report: plan }
+}
+
+/**
+ * Requirement: Dispatching a ready TASK starts exactly one executor session
+ *
+ * The queued TASKs whose named target no local branch has. Built from every queued TASK, held
+ * ones included, so a person hears of the missing branch before the hold releases. A TASK that
+ * names no target is never among them.
+ */
+async function waitingOnTarget(
+  cwd: string,
+  pass: { readonly gathered: QueueGatheredOk; readonly baseBranch: string },
+): Promise<SchedulePlan['waiting']> {
+  const { gathered, baseBranch } = pass
+  const waiting: { readonly task: string; readonly target: string }[] = []
+  for (const { task, manifest } of gathered.records) {
+    if (gathered.words.get(task) !== QUEUED) continue
+    const target = await resolveTarget(cwd, manifest, baseBranch)
+    if (!target.ok) waiting.push({ task, target: target.name })
+  }
+  return waiting
 }
 
 /** The queue's TASKs whose intent doc marks them as test refactors, read by the same rule the
@@ -1378,7 +1409,7 @@ function now(options: RunOptions): string {
 
 /**
  * Requirement: A scheduling pass rewrites a mergeable TASK's state to merged once its branch
- * has landed in the BASE_BRANCH
+ * has landed in its TARGET_BRANCH
  *
  * The pass's half of the settle: name the TASKs the pure rule settles, then run each through
  * the one shared settle (`src/cli/settle.ts`) the `settle_task` tool also runs — the pass is
@@ -1395,20 +1426,25 @@ async function settleMergedStates(
     readonly gathered: { readonly records: readonly TaskRecord[]; readonly words: ReadonlyMap<string, string> }
     readonly baseBranch: string
   },
-): Promise<readonly string[]> {
+): Promise<SchedulePlan['merged']> {
   const { gathered, baseBranch } = pass
-  const branches = new Map(gathered.records.map(record => [record.task, record.manifest.branch]))
+  const manifests = new Map(gathered.records.map(record => [record.task, record.manifest]))
   const candidates: readonly MergeCandidate[] = [...gathered.words]
-    .map(([task, word]) => ({ task, word, branch: branches.get(task) }))
+    .map(([task, word]) => ({ task, word, branch: manifests.get(task)?.branch }))
     .filter((one): one is MergeCandidate => one.branch !== undefined)
-  const named = await tasksToMerge(candidates, async branch => {
-    const answer = await isAncestor({ cwd: options.cwd, ancestor: branch, descendant: baseBranch })
+  const named = await tasksToMerge(candidates, async ({ task, branch }) => {
+    const manifest = manifests.get(task)
+    if (manifest === undefined) return false
+    const target = await resolveTarget(options.cwd, manifest, baseBranch)
+    if (!target.ok) return false
+    const answer = await isAncestor({ cwd: options.cwd, ancestor: branch, descendant: target.revision })
     return answer.ok && answer.isAncestor
   })
-  const settled: string[] = []
-  for (const task of named) {
+  const settled: { readonly task: string; readonly landedIn: string }[] = []
+  for (const { task, manifest } of gathered.records) {
+    if (!named.includes(task)) continue
     const result = await settleTask({ queueRoot: options.cwd, task, baseBranch })
-    if (result.ok) settled.push(task)
+    if (result.ok) settled.push({ task, landedIn: manifest.target ?? baseBranch })
   }
   return settled
 }
@@ -1492,7 +1528,7 @@ function vocabularyOf(specs: readonly CapabilitySpec[]): Vocabulary {
   }
 }
 
-/** What one in-flight TASK's branch changed, relative to the BASE_BRANCH — or why it could not
+/** What one in-flight TASK's branch changed, relative to its TARGET_BRANCH — or why it could not
  * be measured. The blockedBy edges are the manifest fact, carried as the TASK's MANIFEST records
  * them; nothing about them is git's to confirm. */
 async function measure(cwd: string, basis: TaskBasis): Promise<{ readonly ok: true; readonly change: TaskChange } | { readonly ok: false; readonly reason: string }> {
