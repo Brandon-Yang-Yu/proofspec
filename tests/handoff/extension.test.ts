@@ -75,11 +75,11 @@ type RefusedCall = {
   readonly named: string
 }
 
-const BLOCKER_MANIFEST_PATH = '.proofspec/dispatch/blocker/MANIFEST'
-const BEHIND_BLOCKER = [{ task: 'blocker', reason: 'waits behind its landing' }] as const
+const BLOCKER_MANIFEST_PATH = '.proofspec/dispatch/schema-rewrite/MANIFEST'
+const BEHIND_BLOCKER = [{ task: 'schema-rewrite', reason: 'waits behind its landing' }] as const
 
 // `building`, so the blocker is in flight without being a second TASK ready to dispatch.
-const BLOCKER_STATE = { '.proofspec/dispatch/blocker/state': 'building' } as const
+const BLOCKER_STATE = { '.proofspec/dispatch/schema-rewrite/state': 'building' } as const
 
 const REFUSED_FOR_TARGET_OR_BLOCKER: readonly RefusedCall[] = [
   {
@@ -98,22 +98,22 @@ const REFUSED_FOR_TARGET_OR_BLOCKER: readonly RefusedCall[] = [
     cause: 'a blocker with a different TARGET_BRANCH',
     files: {
       ...BLOCKER_STATE,
-      [BLOCKER_MANIFEST_PATH]: JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/blocker', target: 'release' }),
+      [BLOCKER_MANIFEST_PATH]: JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/schema-rewrite', target: 'release' }),
     },
     input: { blocked: BEHIND_BLOCKER },
-    named: 'blocker',
+    named: 'schema-rewrite',
   },
   {
     cause: 'a blocker whose MANIFEST cannot be read',
     files: { ...BLOCKER_STATE, [BLOCKER_MANIFEST_PATH]: '{ not json' },
     input: { blocked: BEHIND_BLOCKER },
-    named: 'blocker',
+    named: 'schema-rewrite',
   },
   {
     cause: 'a settings file the comparison needs and cannot read',
     files: {
       ...BLOCKER_STATE,
-      [BLOCKER_MANIFEST_PATH]: JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/blocker' }),
+      [BLOCKER_MANIFEST_PATH]: JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/schema-rewrite' }),
       '.proofspec/config.json': '{ not json',
     },
     input: { target: 'release', blocked: BEHIND_BLOCKER },

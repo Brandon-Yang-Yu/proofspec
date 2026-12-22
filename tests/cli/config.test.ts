@@ -302,7 +302,7 @@ async function branchesTheSessionToolsAndAPassMeasureBy(settings: SettingsFile):
       },
     })
     if (pass.kind !== 'scheduled') throw new Error(`expected a scheduled report, got ${pass.kind}`)
-    const mergedByPass = pass.report.merged.map(task => task.replace(/^landed-in-/, ''))
+    const mergedByPass = pass.report.merged.map(({ task }) => task.replace(/^landed-in-/, ''))
 
     return {
       census: answeredBy[answered] ?? `an unnamed answer: ${answered}`,
@@ -705,7 +705,7 @@ it('measures against the branch the main checkout\'s settings file names, never 
   })
 
   if (pass.kind !== 'scheduled') throw new Error(`expected a scheduled report, got ${pass.kind}`)
-  expect(pass.report.merged).toEqual(['landed'])
+  expect(pass.report.merged).toEqual([{ task: 'landed', landedIn: development }])
 
   // The judge, run the way the bare CLI runs it but from inside the worktree: the main
   // checkout's program runs, never the one the worktree's copy names. The PATH reaches only

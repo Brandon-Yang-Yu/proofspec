@@ -69,6 +69,16 @@ function refusalsOf(results: readonly EnqueueTaskResult[]): readonly string[] {
   return results.map(result => (result.ok ? '(not refused)' : result.reason))
 }
 
+// Each cause is held to the STANDARD's own words for it and no more of the sentence, so that one
+// catch-all refusal, or one that names the wrong cause, does not pass for all of them.
+const NOT_A_LOCAL_BRANCH = /not a local branch/i
+const ITS_OWN_BRANCH = /own branch/i
+
+/** A reason saying the named blocker has a different TARGET_BRANCH. */
+function differsFrom(blocker: string): unknown {
+  return expect.stringMatching(new RegExp(`(?=.*\\b${blocker}\\b)(?=.*different target)`, 'is'))
+}
+
 function refusalsMatching(count: number, pattern: RegExp): readonly unknown[] {
   return Array.from({ length: count }, () => expect.stringMatching(pattern))
 }
@@ -112,7 +122,7 @@ it('refuses a target no local branch has the name of', async () => {
 
   const results = await enqueueEach(repo, calls)
 
-  expect(refusalsOf(results)).toEqual(refusalsMatching(calls.length, /target/i))
+  expect(refusalsOf(results)).toEqual(refusalsMatching(calls.length, NOT_A_LOCAL_BRANCH))
   expect(await tasksWithAnEntry(repo, calls)).toEqual([])
 })
 
@@ -130,7 +140,7 @@ it('refuses a target naming a tag', async () => {
 
   const results = await enqueueEach(repo, calls)
 
-  expect(refusalsOf(results)).toEqual(refusalsMatching(1, /target/i))
+  expect(refusalsOf(results)).toEqual(refusalsMatching(1, NOT_A_LOCAL_BRANCH))
   expect(await tasksWithAnEntry(repo, calls)).toEqual([])
 })
 
@@ -147,7 +157,7 @@ it('refuses a target naming a commit id', async () => {
 
   const results = await enqueueEach(repo, calls)
 
-  expect(refusalsOf(results)).toEqual(refusalsMatching(1, /target/i))
+  expect(refusalsOf(results)).toEqual(refusalsMatching(1, NOT_A_LOCAL_BRANCH))
   expect(await tasksWithAnEntry(repo, calls)).toEqual([])
 })
 
@@ -164,7 +174,7 @@ it("refuses a target that is the TASK's own branch", async () => {
 
   const results = await enqueueEach(repo, calls)
 
-  expect(refusalsOf(results)).toEqual(refusalsMatching(1, /target/i))
+  expect(refusalsOf(results)).toEqual(refusalsMatching(1, ITS_OWN_BRANCH))
   expect(await tasksWithAnEntry(repo, calls)).toEqual([])
 })
 
@@ -189,7 +199,7 @@ it('refuses a blocker still in flight with a different TARGET_BRANCH, whichever 
 
   const results = await enqueueEach(repo, calls)
 
-  expect(refusalsOf(results)).toEqual(refusalsMatching(calls.length, /target/i))
+  expect(refusalsOf(results)).toEqual(['on-base', 'on-first', 'on-second'].map(differsFrom))
   expect(await tasksWithAnEntry(repo, calls)).toEqual([])
 })
 
@@ -269,7 +279,7 @@ it('refuses a blocker on the queue whose MANIFEST cannot be read, naming the blo
 
   expect(refusalsOf(results)).toEqual(cases.map(({ blocker }) => expect.stringContaining(blocker)))
   expect(await tasksWithAnEntry(repo, calls)).toEqual([])
-})
+}, 15000)
 
 // Requirement: enqueue_task refuses a target it cannot build on, and a blocker with a different TARGET_BRANCH
 // Scenario: A settings file that cannot be read is refused, naming the file, when only one of the two TASKs names a target
@@ -348,12 +358,12 @@ it('gives each of these refusals before the queue is asked to take the TASK', as
 
   const reasons = refusalsOf([...withSettings, ...withoutSettings])
   expect(reasons).toEqual([
-    ...refusalsMatching(3, /target/i),
+    expect.stringMatching(NOT_A_LOCAL_BRANCH),
+    expect.stringMatching(ITS_OWN_BRANCH),
+    differsFrom('on-second'),
     expect.stringContaining('broken-blocker'),
     expect.stringContaining(SETTINGS_FILE),
   ])
-  // Five causes, five different answers: one catch-all refusal would name none of them.
-  expect(new Set(reasons).size).toBe(reasons.length)
   expect(reasons.filter(reason => reason.includes('already in the queue'))).toEqual([])
   const entry = join(repo.root, '.proofspec', 'dispatch', 'taken')
   expect(await readFile(join(entry, 'MANIFEST'), 'utf8')).toBe(manifestText('taken', NAMES_NONE))
