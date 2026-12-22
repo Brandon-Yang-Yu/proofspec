@@ -966,22 +966,28 @@ it('triggers nothing on a provider-error stop when either PROOFSPEC_QUEUE_ROOT o
 // WHEN the session stops and will not go on by itself
 // THEN the QUESTION and the state word are written into the queue entry under PROOFSPEC_QUEUE_ROOT, and nothing is written under the session's own directory
 it('parks the TASK under PROOFSPEC_QUEUE_ROOT even when the session\'s own directory is a different one', async () => {
-  const queueRoot = await makeGitRepo({ 'a.txt': 'a' })
-  // The session's directory is the TASK's own worktree of the main checkout, as in production.
-  const sessionDir = join(queueRoot.root, '.proofspec', 'worktrees', 'a')
-  await queueRoot.git(['worktree', 'add', '-b', 'work/a', sessionDir])
+  const mainCheckout = await makeGitRepo({ 'a.txt': 'a' })
+  const elsewhere = await makeRepo({})
+  // The TASK's own worktree of the main checkout, as in production.
+  const sessionDir = join(mainCheckout.root, '.proofspec', 'worktrees', 'a')
+  await mainCheckout.git(['worktree', 'add', '-b', 'work/a', sessionDir])
   const checkedOut = await readdir(sessionDir)
-  await writeTask(queueRoot.root, 'a', { manifest: '{}', state: 'building' })
-  process.env.PROOFSPEC_QUEUE_ROOT = queueRoot.root
   process.env.PROOFSPEC_TASK = 'a'
   const handlers = registerExtension()
 
-  await stopForGood(handlers, replyEndingOn('error'), { cwd: sessionDir })
+  // The second queue root is one git cannot lead to from the session's directory, so a park that
+  // asked git for the main checkout, rather than reading the variable, misses it.
+  for (const queueRoot of [mainCheckout.root, elsewhere.root]) {
+    await writeTask(queueRoot, 'a', { manifest: '{}', state: 'building' })
+    process.env.PROOFSPEC_QUEUE_ROOT = queueRoot
 
-  expect(await stateOf(queueRoot.root, 'a')).toBe('blocked-on-question')
-  expect(await readQuestion(queueRoot.root, 'a')).toBeDefined()
-  await expect(stat(join(sessionDir, '.proofspec'))).rejects.toThrow()
-  expect(await readdir(sessionDir), 'something was written under the session\'s own directory').toEqual(checkedOut)
+    await stopForGood(handlers, replyEndingOn('error'), { cwd: sessionDir })
+
+    expect(await stateOf(queueRoot, 'a')).toBe('blocked-on-question')
+    expect(await readQuestion(queueRoot, 'a')).toBeDefined()
+    await expect(stat(join(sessionDir, '.proofspec'))).rejects.toThrow()
+    expect(await readdir(sessionDir), 'something was written under the session\'s own directory').toEqual(checkedOut)
+  }
 })
 
 // Requirement: A pi executor session that stops on a provider error while its TASK is building parks the TASK for a human

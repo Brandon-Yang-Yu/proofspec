@@ -115,6 +115,22 @@ async function commitWork(repo: GitRepo, options: { readonly on: string; readonl
   return repo.git(['rev-parse', 'HEAD'])
 }
 
+/** A CAPABILITY_FILE whose one PROMISE is worded with a TERM, given that TERM's definition. */
+function wordingSpec(definition: string): string {
+  return [
+    '# wording',
+    '',
+    '### Term: TURN',
+    '',
+    definition,
+    '',
+    '### Requirement: A worded promise',
+    '',
+    'The tool SHALL answer every TURN.',
+    '',
+  ].join('\n')
+}
+
 type TargetRepo = {
   readonly repo: GitRepo
   /** Where main stands: the branch point a fallback to the BASE_BRANCH would measure from. */
@@ -131,6 +147,8 @@ async function makeTargetRepo(): Promise<TargetRepo> {
   const repo = await makeGitRepo({
     ...inSync(),
     ...Object.fromEntries(ALL_WORK.map(work => [workPath(work), workFile(work)])),
+    'specs/wording.md': wordingSpec('One exchange of request and reply.'),
+    'tests/wording.test.ts': testFile(['A worded behavior'], { capability: 'wording', requirement: 'A worded promise' }),
   })
   const main = await repo.git(['rev-parse', 'main'])
   await repo.git(['branch', TARGET])
@@ -878,7 +896,15 @@ it('orders the work list by capability and then by requirement', async () => {
 // THEN the TASK's own change is counted, and no work of its TARGET_BRANCH is, neither what it held
 //      before the cut nor what it gained after
 it("measures a TASK's branch from where it left its target", async () => {
-  const { repo, target } = await makeTaskBranch('work/task')
+  const { repo } = await makeTargetRepo()
+  // The target also redefines a TERM: the PROMISE worded with it is the target's to reopen, and
+  // a changed TERM is read from a diff of its own, which has to start at the same commit.
+  await repo.write('specs/wording.md', wordingSpec('One exchange, reply included.'))
+  await repo.git(['add', 'specs'])
+  await repo.git(['commit', '-m', 'the target redefines TURN'])
+  const target = await repo.git(['rev-parse', TARGET])
+  await repo.git(['branch', 'work/task', TARGET])
+  await commitWork(repo, { on: 'work/task', work: 'own work' })
   await commitWork(repo, { on: TARGET, work: 'target work after the cut' })
   await queueEntry(repo, { task: 'task', branch: 'work/task', target: TARGET })
   const cwd = await addWorktree(repo, { name: 'task', branch: 'work/task' })

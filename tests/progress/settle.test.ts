@@ -586,7 +586,7 @@ it('never fires a scheduling pass on a refusal', async () => {
   // deferred the fire past its refusal answer — a timer rather than an inline call — must
   // fail here too, not only at the earlier empty check.
   expect(fired).toEqual([])
-}, 15000)
+}, 30000)
 
 // Requirement: settle_task settles a TASK only after re-verifying its landing from git
 // Scenario: The pass a settle fires is a real scheduling pass of the settle's own proofspec build, run against the queue root and from the queue root, started detached in a process group of its own

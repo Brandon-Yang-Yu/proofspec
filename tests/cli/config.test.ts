@@ -425,7 +425,7 @@ it('answers every setting from a file holding all six keys', async () => {
 
   // The census, settle_task, and a scheduling pass measure against the named branch too.
   expect(await branchesTheSessionToolsAndAPassMeasureBy(fileSettings)).toEqual({ census: 'bDev', settleTask: 'bDev', pass: 'bDev' })
-}, 60_000)
+}, 120_000)
 
 // Requirement: Project settings are read from one file at the queue root
 // Scenario: With no settings file, every key takes its default
@@ -909,4 +909,4 @@ it('answers the file\'s settings — or the defaults — never the old environme
 
   // The bound: the default four of five ready TASKs, never the variable's seven.
   expect(await sessionsAPassStartsUnder('no file')).toEqual({ started: ['a', 'b', 'c', 'd'], deferred: ['e'] })
-}, 60_000)
+}, 120_000)

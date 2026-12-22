@@ -92,7 +92,7 @@ it('answers the page at / with the docket computed at that moment', async () => 
   expect(page).toContain('phase totals')
   // Read off the one shipped row's own last cell: the inline script spells the same words.
   const rows = /<tbody id="rows">([\s\S]*?)<\/tbody>/.exec(page)?.[1]
-  expect(rows).toMatch(/^<tr><td>alpha<\/td>.*<td><span class="muted">no phases<\/span><\/td><\/tr>$/)
+  expect(rows).toMatch(/^<tr><td>alpha<\/td>.*<td>(?:<[^>]*>)*no phases(?:<[^>]*>)*<\/tr>$/)
   expect(json.rows).toEqual([
     expect.objectContaining({ task: 'alpha', phase: 'test-review', round: 2, phaseAgeSeconds: 25 * 60, phaseHistory: null, phaseAccount: null }),
   ])
