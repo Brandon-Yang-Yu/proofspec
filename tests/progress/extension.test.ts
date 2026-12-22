@@ -966,20 +966,22 @@ it('triggers nothing on a provider-error stop when either PROOFSPEC_QUEUE_ROOT o
 // WHEN the session stops and will not go on by itself
 // THEN the QUESTION and the state word are written into the queue entry under PROOFSPEC_QUEUE_ROOT, and nothing is written under the session's own directory
 it('parks the TASK under PROOFSPEC_QUEUE_ROOT even when the session\'s own directory is a different one', async () => {
-  const queueRoot = await makeRepo({})
-  const sessionDir = await makeRepo({})
+  const queueRoot = await makeGitRepo({ 'a.txt': 'a' })
+  // The session's directory is the TASK's own worktree of the main checkout, as in production.
+  const sessionDir = join(queueRoot.root, '.proofspec', 'worktrees', 'a')
+  await queueRoot.git(['worktree', 'add', '-b', 'work/a', sessionDir])
+  const checkedOut = await readdir(sessionDir)
   await writeTask(queueRoot.root, 'a', { manifest: '{}', state: 'building' })
   process.env.PROOFSPEC_QUEUE_ROOT = queueRoot.root
   process.env.PROOFSPEC_TASK = 'a'
   const handlers = registerExtension()
 
-  await stopForGood(handlers, replyEndingOn('error'), { cwd: sessionDir.root })
+  await stopForGood(handlers, replyEndingOn('error'), { cwd: sessionDir })
 
   expect(await stateOf(queueRoot.root, 'a')).toBe('blocked-on-question')
   expect(await readQuestion(queueRoot.root, 'a')).toBeDefined()
-  await expect(stat(join(sessionDir.root, '.proofspec'))).rejects.toThrow()
-  // The directory started empty, so any name in it is something the park wrote there.
-  expect(await readdir(sessionDir.root), 'something was written under the session\'s own directory').toEqual([])
+  await expect(stat(join(sessionDir, '.proofspec'))).rejects.toThrow()
+  expect(await readdir(sessionDir), 'something was written under the session\'s own directory').toEqual(checkedOut)
 })
 
 // Requirement: A pi executor session that stops on a provider error while its TASK is building parks the TASK for a human

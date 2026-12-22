@@ -618,6 +618,9 @@ it('names no changed file on a TASK branch just cut from an unpublished target',
   await repo.git(['branch', 'release'])
   const published = await commitFile(repo, { on: 'release', path: 'src/published.ts' })
   await repo.git(['update-ref', 'refs/remotes/origin/release', published])
+  // The BASE_BRANCH is published too, as in any clone: measuring from its published tip, the
+  // way every other branch with no commits does, would name the target's work.
+  await repo.git(['update-ref', 'refs/remotes/origin/main', 'main'])
   const cutAt = await commitFile(repo, { on: 'release', path: 'src/unpublished.ts' })
   await repo.git(['branch', 'work/fresh', 'release'])
   await writeEntry(repo, 'fresh', manifestOf({ branch: 'work/fresh', target: 'release' }))
@@ -698,10 +701,11 @@ it('cannot run impact for an untargeted TASK when the base branch does not exist
 // THEN it exits the cannot-run code, and gives no answer measured from the BASE_BRANCH
 it('cannot run impact in a TASK worktree whose MANIFEST cannot be read', async () => {
   const { repo } = await aimedRepo()
-  const worktree = await addWorktree(repo, 'aimed', 'work/aimed')
+  // The branch says nothing of the TASK's name, so only the worktree's own path tells whose it is.
+  const worktree = await addWorktree(repo, 'parser', 'work/aimed')
 
   // The entry stands, with a state word and no MANIFEST.
-  await repo.write('.proofspec/dispatch/aimed/state', 'mergeable')
+  await repo.write('.proofspec/dispatch/parser/state', 'mergeable')
   expectCannotRun(await impactIn(worktree))
 
   const unreadable = [
@@ -710,7 +714,7 @@ it('cannot run impact in a TASK worktree whose MANIFEST cannot be read', async (
     JSON.stringify({ intentRef: 'docs/x.md', branch: 'work/aimed', target: 7 }),
   ]
   for (const manifest of unreadable) {
-    await writeEntry(repo, 'aimed', manifest)
+    await writeEntry(repo, 'parser', manifest)
     expectCannotRun(await impactIn(worktree))
   }
 }, 20000)

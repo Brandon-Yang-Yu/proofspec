@@ -937,6 +937,9 @@ it('measures a branch no queue entry names from the BASE_BRANCH', async () => {
 it('reaches nothing on a TASK branch just cut from an unpublished target', async () => {
   const { repo, main, target } = await makeTargetRepo()
   await publishAt(repo, { branch: TARGET, commit: main })
+  // The BASE_BRANCH is published too, as in any clone: measuring from its published tip, the
+  // way every other branch with no commits does, would count the target's work.
+  await publishAt(repo, { branch: 'main', commit: main })
   await queueEntry(repo, { task: 'task', branch: 'work/task', target: TARGET })
   await repo.git(['checkout', '-b', 'work/task', TARGET])
 
@@ -1009,14 +1012,15 @@ it('reports cannot-run for a TASK with no target when the BASE_BRANCH does not e
 // WHEN the touched command runs in that worktree with no `--since`
 // THEN it exits the cannot-run code, and gives no answer measured from the BASE_BRANCH
 it("reports cannot-run in a TASK's own worktree when its MANIFEST cannot be read", async () => {
-  const { repo } = await makeTaskBranch('work/task')
-  const cwd = await addWorktree(repo, { name: 'task', branch: 'work/task' })
+  // The branch says nothing of the TASK's name, so only the worktree's own path tells whose it is.
+  const { repo } = await makeTaskBranch('topic/parser')
+  const cwd = await addWorktree(repo, { name: 'task', branch: 'topic/parser' })
   await repo.write('.proofspec/dispatch/task/state', 'queued')
 
   // No MANIFEST stands beside the state yet.
   await refusalIn(cwd)
 
-  const named = { intentRef: 'docs/x.md', branch: 'work/task' }
+  const named = { intentRef: 'docs/x.md', branch: 'topic/parser' }
   const unreadable = ['{ not json', JSON.stringify({ ...named, target: '' }), JSON.stringify({ ...named, target: 7 })]
   for (const manifest of unreadable) {
     await repo.write('.proofspec/dispatch/task/MANIFEST', manifest)
