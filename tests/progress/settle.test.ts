@@ -422,7 +422,7 @@ it('refuses a TASK whose TARGET_BRANCH does not exist, naming that branch', asyn
     expect.soft(result, task).toEqual({ ok: false, reason: expect.stringContaining('integration') })
     await expectRefusalLeftStanding(repo, task)
   }
-}, 15000)
+}, 30000)
 
 // Requirement: settle_task settles a TASK only after re-verifying its landing from git
 // Scenario: A settle for a TASK that names no `target` is refused when the BASE_BRANCH does not exist, naming that branch

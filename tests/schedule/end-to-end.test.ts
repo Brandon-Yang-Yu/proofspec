@@ -547,7 +547,7 @@ it('names in the text answer the branch each settled TASK landed in', async () =
 
   const text = renderText(await schedule({ cwd: repo.root, schedule: fakeActions() }))
 
-  // Everything said after one TASK's name and before the other's, however the text is laid out.
+  // Everything said after one TASK's name and before the other's, on one line or on several.
   const pieces = text.split(/(alpha|beta)/)
   const saidOf = (task: string) => pieces.filter((_, index) => pieces[index - 1] === task).join('\n')
   expect(saidOf('alpha')).toContain('release-line')

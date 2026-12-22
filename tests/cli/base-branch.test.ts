@@ -743,15 +743,20 @@ it('cannot run impact when two entries give the branch different targets', async
   const { repo } = await aimedRepo()
   await repo.git(['branch', 'hotfix', 'release'])
   await writeEntry(repo, 'claims-release', manifestOf({ branch: 'work/aimed', target: 'release' }))
-  await writeEntry(repo, 'claims-hotfix', manifestOf({ branch: 'work/aimed', target: 'hotfix' }))
   await repo.git(['checkout', 'work/aimed'])
 
-  const outcome = await impactIn(repo.root)
+  // An entry that names no target has the BASE_BRANCH as its TARGET_BRANCH, so it differs too:
+  // passing over it for the one entry that names a target would be a quiet choice.
+  for (const target of ['hotfix', undefined]) {
+    await writeEntry(repo, 'claims-another', manifestOf({ branch: 'work/aimed', target }))
 
-  expectCannotRun(outcome)
-  const reason = outcome.kind === 'cannot-run' ? outcome.reason : ''
-  expect(reason).toContain('claims-release')
-  expect(reason).toContain('claims-hotfix')
+    const outcome = await impactIn(repo.root)
+
+    expectCannotRun(outcome)
+    const reason = outcome.kind === 'cannot-run' ? outcome.reason : ''
+    expect(reason).toContain('claims-release')
+    expect(reason).toContain('claims-another')
+  }
 }, 20000)
 
 // Requirement: Every place that asks git about the BASE_BRANCH reads one name

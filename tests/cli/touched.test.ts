@@ -1044,13 +1044,17 @@ it('reports cannot-run naming both TASKs when their targets differ', async () =>
   const { repo } = await makeTaskBranch('work/shared')
   await repo.git(['branch', 'hotfix', 'main'])
   await queueEntry(repo, { task: 'alpha-task', branch: 'work/shared', target: TARGET })
-  await queueEntry(repo, { task: 'beta-task', branch: 'work/shared', target: 'hotfix' })
+  // An entry that names no target has the BASE_BRANCH as its TARGET_BRANCH, so it differs too:
+  // passing over it for the one entry that names a target would be a quiet choice.
+  for (const target of ['hotfix', undefined]) {
+    await queueEntry(repo, { task: 'beta-task', branch: 'work/shared', target })
 
-  const reason = await refusalIn(repo.root)
+    const reason = await refusalIn(repo.root)
 
-  expect(reason).toContain('alpha-task')
-  expect(reason).toContain('beta-task')
-})
+    expect(reason).toContain('alpha-task')
+    expect(reason).toContain('beta-task')
+  }
+}, 15000)
 
 // Requirement: A command says which scenarios a change touched
 // Scenario: Two queue entries naming the checked-out branch with the same TARGET_BRANCH do run

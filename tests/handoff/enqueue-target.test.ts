@@ -72,7 +72,7 @@ function refusalsOf(results: readonly EnqueueTaskResult[]): readonly string[] {
 // Each cause is held to the STANDARD's own words for it and no more of the sentence, so that one
 // catch-all refusal, or one that names the wrong cause, does not pass for all of them.
 const NOT_A_LOCAL_BRANCH = /not a local branch/i
-const ITS_OWN_BRANCH = /own branch/i
+const ITS_OWN_BRANCH = /own `?branch/i
 const A_DIFFERENT_TARGET = /different target/i
 
 function refusalsMatching(count: number, pattern: RegExp): readonly unknown[] {
